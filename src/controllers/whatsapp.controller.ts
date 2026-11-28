@@ -111,8 +111,13 @@ export async function completeOnboardingHandler(req: Request, res: Response): Pr
   try {
     sendSuccess(res, await completeOnboarding(req.auth.tenantId, parsed.data), 201);
   } catch (err) {
-    if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status);
-    else sendError(res, "ONBOARDING_FAILED", "Unable to complete WhatsApp onboarding", 502);
+    if (err instanceof WhatsappServiceError) {
+      sendError(res, err.code, err.message, err.status);
+      return;
+    }
+    console.error("[whatsapp.onboarding] unexpected failure:", err);
+    const detail = err instanceof Error ? err.message : "unknown error";
+    sendError(res, "ONBOARDING_FAILED", `Unable to complete WhatsApp onboarding: ${detail}`.slice(0, 400), 502);
   }
 }
 

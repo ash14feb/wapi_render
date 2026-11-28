@@ -54,16 +54,26 @@ export async function completeOnboarding(
     let wabaId = input.wabaId;
     if (wabaId) {
       if (input.businessId) {
-        const owned = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
-        if (!owned.some((w) => w.id === wabaId)) {
-          throw new WhatsappServiceError("WABA_NOT_OWNED", "The requested WABA is not owned by this business", 403);
+        // The Embedded Signup token isn't guaranteed to allow reading the
+        // business portfolio; a failure here must not block onboarding.
+        // Access to the WABA itself is proven by the phone list below.
+        try {
+          const owned = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
+          if (!owned.some((w) => w.id === wabaId)) {
+            throw new WhatsappServiceError("WABA_NOT_OWNED", "The requested WABA is not owned by this business", 403);
+          }
+        } catch (err) {
+          if (err instanceof WhatsappServiceError) throw err;
+          console.warn(`[onboarding] business portfolio check skipped: ${(err as Error).message}`);
         }
       }
     } else {
       if (!input.businessId) {
         throw new WhatsappServiceError("WABA_REQUIRED", "Provide wabaId or businessId to discover WABAs", 400);
       }
-      const wabas = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
+      const wabas = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion).catch((err: Error) => {
+        throw new WhatsappServiceError("WABA_DISCOVERY_FAILED", `Cannot list WABAs for business: ${err.message}`, 502);
+      });
       if (wabas.length === 0) throw new WhatsappServiceError("NO_WABA", "No WhatsApp Business Accounts found", 404);
       if (wabas.length > 1) {
         throw new WhatsappServiceError("MULTIPLE_WABAS", `Found ${wabas.length} accounts; provide wabaId`, 409);
@@ -128,26 +138,30 @@ export async function completeOnboarding(
         // keep nulls; backfilled on next sync/refresh
       }
 
-      const saved = await prisma.whatsappAccount.upsert({
-        where: { phoneNumberId },
-        update: {
-          wabaId,
-          encryptedAccessToken: encryptToken(accessToken),
-          status: "ACTIVE",
-          ...(businessName ? { businessName } : {}),
-          ...(displayPhoneNumber ? { displayPhoneNumber } : {}),
-        },
-        create: {
-          tenantId,
-          wabaId,
-          phoneNumberId,
-          encryptedAccessToken: encryptToken(accessToken),
-          status: "ACTIVE",
-          businessName,
-          displayPhoneNumber,
-        },
-        select: { id: true, wabaId: true, phoneNumberId: true, displayPhoneNumber: true, businessName: true, status: true },
-      });
+      const saved = await prisma.whatsappAccount
+        .upsert({
+          where: { phoneNumberId },
+          update: {
+            wabaId,
+            encryptedAccessToken: encryptToken(accessToken),
+            status: "ACTIVE",
+            ...(businessName ? { businessName } : {}),
+            ...(displayPhoneNumber ? { displayPhoneNumber } : {}),
+          },
+          create: {
+            tenantId,
+            wabaId,
+            phoneNumberId,
+            encryptedAccessToken: encryptToken(accessToken),
+            status: "ACTIVE",
+            businessName,
+            displayPhoneNumber,
+          },
+          select: { id: true, wabaId: true, phoneNumberId: true, displayPhoneNumber: true, businessName: true, status: true },
+        })
+        .catch((err: Error) => {
+          throw new WhatsappServiceError("SAVE_FAILED", `${phoneNumberId}: ${err.message}`, 502);
+        });
       accounts.push(saved);
     }
 
