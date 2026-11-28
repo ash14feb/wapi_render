@@ -124,6 +124,13 @@ export async function completeOnboarding(
       await registerWabaPhone(phoneNumberId, accessToken, config.meta.graphVersion, input.pin).catch((err: Error) => {
         // Reconnecting a number that is already registered must not fail.
         if (/already registered/i.test(err.message)) return;
+        if (/pin/i.test(err.message) && /required|invalid|mismatch/i.test(err.message)) {
+          throw new WhatsappServiceError(
+            "PIN_REQUIRED",
+            "WhatsApp requires a 6-digit PIN to register this number for the Cloud API. Enter one in Settings, then connect again.",
+            400,
+          );
+        }
         throw new WhatsappServiceError("REGISTER_FAILED", `${phoneNumberId}: ${err.message}`, 502);
       });
 
