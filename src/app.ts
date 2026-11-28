@@ -14,6 +14,7 @@ import { realtimeRouter } from "./routes/realtime.routes";
 import { webhookRouter } from "./routes/webhook.routes";
 import { botsRouter } from "./routes/bots.routes";
 import { shopifyRouter } from "./routes/shopify.routes";
+import { googleRouter } from "./routes/google.routes";
 import { instagramRouter } from "./routes/instagram.routes";
 import { flowsRouter } from "./routes/flows.routes";
 import { aiRouter } from "./routes/ai.routes";
@@ -72,6 +73,7 @@ export function createApp(): express.Express {
   app.use("/api/v1", webhookRouter);
   app.use("/api/v1", botsRouter);
   app.use("/api/v1", shopifyRouter);
+  app.use("/api/v1", googleRouter);
   app.use("/api/v1", instagramRouter);
   app.use("/api/v1", flowsRouter);
   app.use("/api/v1", aiRouter);

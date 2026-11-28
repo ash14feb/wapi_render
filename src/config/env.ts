@@ -10,11 +10,13 @@ function requireEnv(name: string, fallback?: string): string {
   return value;
 }
 
+const resolvedApiUrl = (process.env.API_URL || "").trim().replace(/\/+$/, "") || "http://localhost:5000";
+
 export const config = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: Number(process.env.PORT ?? 5000),
   frontendUrl: (process.env.FRONTEND_URL || "").trim() || "http://localhost:5173",
-  apiUrl: (process.env.API_URL || "").trim().replace(/\/+$/, "") || "http://localhost:5000",
+  apiUrl: resolvedApiUrl,
   databaseUrl: process.env.DATABASE_URL ?? "",
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET ?? "",
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET ?? "",
@@ -34,6 +36,12 @@ export const config = {
     scopes: process.env.SHOPIFY_SCOPES ?? "read_orders,read_customers,read_checkouts,read_fulfillments",
     appUrl: process.env.SHOPIFY_APP_URL ?? "",
     webhookSecret: process.env.SHOPIFY_WEBHOOK_SECRET ?? "",
+  },
+  google: {
+    clientId: process.env.GOOGLE_CLIENT_ID ?? "",
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+    redirectUri: (process.env.GOOGLE_REDIRECT_URI || "").trim() || `${resolvedApiUrl}/api/v1/integrations/google/callback`,
+    scopes: (process.env.GOOGLE_BUSINESS_SCOPES || "").trim() || "openid email https://www.googleapis.com/auth/business.manage",
   },
 };
 
