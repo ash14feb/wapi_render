@@ -46,43 +46,39 @@ export async function completeOnboarding(
   let tokenForCleanup = accessToken;
 
   try {
-    // Resolve WABA: explicit > single owned > error asking user to pick.
-    // When explicit, it must appear in the caller's owned WABAs — otherwise a
-    // tenant could claim a WABA (and its numbers) they don't actually own.
+    // Resolve WABA: explicit (from the Embedded Signup session info) or
+    // discovered via businessId. An explicit WABA is checked against the
+    // caller's portfolio when a businessId is supplied; otherwise access is
+    // proven by reading the WABA's numbers with the just-issued token below,
+    // so a tenant can never claim a WABA it doesn't have access to.
     let wabaId = input.wabaId;
-    if (!wabaId) {
+    if (wabaId) {
+      if (input.businessId) {
+        const owned = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
+        if (!owned.some((w) => w.id === wabaId)) {
+          throw new WhatsappServiceError("WABA_NOT_OWNED", "The requested WABA is not owned by this business", 403);
+        }
+      }
+    } else {
       if (!input.businessId) {
         throw new WhatsappServiceError("WABA_REQUIRED", "Provide wabaId or businessId to discover WABAs", 400);
       }
       const wabas = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
       if (wabas.length === 0) throw new WhatsappServiceError("NO_WABA", "No WhatsApp Business Accounts found", 404);
-      if (wabas.length > 1 && !input.wabaId) {
-        throw new WhatsappServiceError(
-          "MULTIPLE_WABAS",
-          `Found ${wabas.length} accounts; provide wabaId`,
-          409,
-        );
+      if (wabas.length > 1) {
+        throw new WhatsappServiceError("MULTIPLE_WABAS", `Found ${wabas.length} accounts; provide wabaId`, 409);
       }
       wabaId = wabas[0].id;
-    } else {
-      if (!input.businessId) {
-        throw new WhatsappServiceError(
-          "BUSINESS_REQUIRED",
-          "businessId is required to verify ownership of the requested WABA",
-          400,
-        );
-      }
-      const owned = await listOwnedWabas(input.businessId, accessToken, config.meta.graphVersion);
-      if (!owned.some((w) => w.id === wabaId)) {
-        throw new WhatsappServiceError("WABA_NOT_OWNED", "The requested WABA is not owned by this business", 403);
-      }
     }
+
+    const phones = await listWabaPhones(wabaId, accessToken, config.meta.graphVersion).catch((err: Error) => {
+      throw new WhatsappServiceError("WABA_NOT_ACCESSIBLE", `Cannot read numbers for WABA ${wabaId}: ${err.message}`, 403);
+    });
 
     await subscribeAppToWaba(wabaId, accessToken, config.meta.graphVersion).catch((err: Error) => {
       throw new WhatsappServiceError("SUBSCRIBE_FAILED", err.message, 502);
     });
 
-    const phones = await listWabaPhones(wabaId, accessToken, config.meta.graphVersion);
     const available = new Set(phones.map((p) => p.id));
     const wanted = input.phoneNumberIds ?? phones.map((p) => p.id);
     if (wanted.length === 0) throw new WhatsappServiceError("NO_NUMBERS", "No phone numbers on this WABA", 404);
@@ -116,6 +112,8 @@ export async function completeOnboarding(
       }
 
       await registerWabaPhone(phoneNumberId, accessToken, config.meta.graphVersion, input.pin).catch((err: Error) => {
+        // Reconnecting a number that is already registered must not fail.
+        if (/already registered/i.test(err.message)) return;
         throw new WhatsappServiceError("REGISTER_FAILED", `${phoneNumberId}: ${err.message}`, 502);
       });
 
