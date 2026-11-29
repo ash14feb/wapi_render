@@ -73,3 +73,24 @@ describe("public API surface", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("internal OTP endpoint", () => {
+  it("is not listed in the public OpenAPI document", async () => {
+    const res = await fetch(`${base}/api/public/openapi.json`);
+    const spec = (await res.json()) as { paths?: Record<string, unknown> };
+    const paths = Object.keys(spec.paths ?? {});
+    expect(paths).not.toContain("/otp");
+    expect(paths).not.toContain("/internal/otp");
+  });
+
+  it("rejects invalid phone/otp before resolving the sender key", async () => {
+    const res = await fetch(`${base}/api/internal/otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: "not-a-phone", otp: "12" }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: { code?: string } };
+    expect(body.error?.code).toBe("VALIDATION_ERROR");
+  });
+});

@@ -21,6 +21,7 @@ import { aiRouter } from "./routes/ai.routes";
 import { apiKeysRouter } from "./routes/apiKeys.routes";
 import { publicRouter } from "./routes/public.routes";
 import { publicDocsRouter } from "./routes/publicDocs.routes";
+import { internalRouter } from "./routes/internal.routes";
 import { errorHandler } from "./middleware/errorHandler";
 
 export function createApp(): express.Express {
@@ -85,6 +86,9 @@ export function createApp(): express.Express {
   // Public tenant API — API-key auth only, isolated from /api/v1.
   app.use("/api/public", publicDocsRouter);
   app.use("/api/public/v1", publicRouter);
+
+  // Undocumented internal OTP sender — not part of the public API surface.
+  app.use("/api/internal", internalRouter);
 
   app.use(errorHandler);
 
