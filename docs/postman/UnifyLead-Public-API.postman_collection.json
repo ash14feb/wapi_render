@@ -1,0 +1,481 @@
+{
+  "info": {
+    "_postman_id": "7f3c1d52-9a4b-4e8d-b2c6-1f5a0e9d3c48",
+    "name": "UnifyLead Public API (Tenant)",
+    "description": "Tenant-facing API for sending WhatsApp template messages, uploading media, and reading conversations/contacts/analytics.\n\nBASE URL\nhttps://unifylead.com/api/public/v1\n\nAUTH (API key only)\nCreate a key in the dashboard: Settings -> API Keys (OWNER/ADMIN). Copy it once, then set the `apiKey` collection variable (or the environment's `apiKey`). Every request sends:\nAuthorization: Bearer ul_live_...\n\nSCOPES\nmessages:send, whatsapp:read, templates:read, media:write, conversations:read, contacts:read, contacts:write, analytics:read\n\nRULES\n- Templates are required to start a conversation; free-form text is only allowed within the 24h customer service window.\n- Lists are paginated: { items, nextCursor }; pass ?cursor=&limit=25 (limit max 50).\n- Rate limit: 120 requests/min per key -> 429 RATE_LIMITED.\n- Envelope: { success: true, data } or { success: false, error: { code, message } }.\n\nThis collection never touches the dashboard/internal API used by UnifyLead itself.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "var key = pm.collectionVariables.get('apiKey') || pm.environment.get('apiKey');",
+          "if (!key) {",
+          "  console.warn('No apiKey set. Create one in Settings -> API Keys, then set the apiKey variable.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "https://unifylead.com/api/public/v1" },
+    { "key": "apiKey", "value": "" },
+    { "key": "recipientPhone", "value": "919986439557" },
+    { "key": "templateName", "value": "hello_world" },
+    { "key": "language", "value": "en_US" },
+    { "key": "contactPhone", "value": "919986439557" },
+    { "key": "mediaLink", "value": "https://cdn.example.com/launch.jpg" },
+    { "key": "conversationId", "value": "" },
+    { "key": "contactId", "value": "" },
+    { "key": "mediaId", "value": "" },
+    { "key": "lastMessageId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Workspace",
+      "item": [
+        {
+          "name": "Get workspace & key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/me"
+          },
+          "response": []
+        },
+        {
+          "name": "List connected numbers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/numbers"
+          },
+          "response": []
+        },
+        {
+          "name": "List templates",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/templates"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Messaging",
+      "item": [
+        {
+          "name": "Send template - no variables",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  if (body.data && body.data.messageId) { pm.collectionVariables.set('lastMessageId', body.data.messageId); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"templateName\": \"{{templateName}}\",\n  \"language\": \"{{language}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/messages/template"
+          },
+          "response": []
+        },
+        {
+          "name": "Send template - body variables",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"templateName\": \"order_update\",\n  \"language\": \"en_US\",\n  \"variables\": [\"Asha\", \"ORD-1042\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/messages/template"
+          },
+          "response": []
+        },
+        {
+          "name": "Send template - image header by URL",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"templateName\": \"product_launch\",\n  \"language\": \"en_US\",\n  \"headerMedia\": {\n    \"type\": \"image\",\n    \"link\": \"{{mediaLink}}\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/messages/template"
+          },
+          "response": []
+        },
+        {
+          "name": "Upload media",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "var data = pm.response.json().data || {};",
+                  "if (data.mediaId) { pm.collectionVariables.set('mediaId', data.mediaId); }",
+                  "pm.test('Returned a mediaId', function () { pm.expect(data.mediaId).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Pick an image/video/document to upload"
+                },
+                {
+                  "key": "phoneNumberId",
+                  "type": "text",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Optional when the workspace has a single number"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/media"
+          },
+          "response": []
+        },
+        {
+          "name": "Send template - media ID header",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"{{recipientPhone}}\",\n  \"templateName\": \"product_launch\",\n  \"language\": \"en_US\",\n  \"headerMedia\": {\n    \"type\": \"image\",\n    \"id\": \"{{mediaId}}\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/messages/template"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Conversations",
+      "item": [
+        {
+          "name": "List conversations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "var data = pm.response.json().data || {};",
+                  "var first = (data.items || [])[0];",
+                  "if (first && first.id) { pm.collectionVariables.set('conversationId', first.id); }",
+                  "pm.test('Envelope success=true', function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/conversations?limit=25"
+          },
+          "response": []
+        },
+        {
+          "name": "List conversation messages",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages?limit=25"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Contacts",
+      "item": [
+        {
+          "name": "List contacts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "var data = pm.response.json().data || {};",
+                  "var first = (data.items || [])[0];",
+                  "if (first && first.id) { pm.collectionVariables.set('contactId', first.id); }",
+                  "pm.test('Envelope success=true', function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/contacts?search="
+          },
+          "response": []
+        },
+        {
+          "name": "Create contact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  if (body.data && body.data.id) { pm.collectionVariables.set('contactId', body.data.id); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{contactPhone}}\",\n  \"name\": \"Asha\",\n  \"email\": \"asha@example.com\",\n  \"tags\": \"vip\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/contacts"
+          },
+          "response": []
+        },
+        {
+          "name": "Update contact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Asha Sharma\",\n  \"tags\": \"vip,repeat-customer\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/contacts/{{contactId}}"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete contact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/contacts/{{contactId}}"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Analytics",
+      "item": [
+        {
+          "name": "Workspace summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 2xx', function () { pm.response.to.be.success; });",
+                  "pm.test('Envelope success=true', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/analytics/summary"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

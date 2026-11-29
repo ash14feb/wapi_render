@@ -34,7 +34,7 @@ const buttonComponentSchema = z.object({
   parameters: z.array(z.union([textParam, couponParam])).max(20).optional(),
 });
 
-const componentSchema = z.union([bodyComponentSchema, headerComponentSchema, buttonComponentSchema]);
+export const componentSchema = z.union([bodyComponentSchema, headerComponentSchema, buttonComponentSchema]);
 
 export const sendTemplateSchema = z.object({
   to: z.string().regex(/^\+?[1-9]\d{7,14}$/, "Recipient phone must be E.164 format"),

@@ -39,6 +39,7 @@ model Tenant {
   aiOffers          AiOffer[]
   aiConversationStates AiConversationState[]
   aiResponseLogs    AiResponseLog[]
+  apiKeys           ApiKey[]
 
   @@map("tenants")
 }
@@ -56,10 +57,36 @@ model User {
 
   tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   auditLogs AuditLog[]
+  apiKeys   ApiKey[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
   @@map("users")
+}
+
+/// Public-API credential owned by a tenant. Only the SHA-256 hash is stored;
+/// the plaintext key is returned once at creation/rotation.
+model ApiKey {
+  id              String    @id @default(cuid())
+  tenantId        String    @map("tenant_id")
+  name            String
+  keyPrefix       String    @unique @map("key_prefix")
+  keyHash         String    @map("key_hash") @db.Char(64)
+  scopes          String    @db.Text
+  environment     String    @default("live")
+  lastUsedAt      DateTime? @map("last_used_at")
+  expiresAt       DateTime? @map("expires_at")
+  revokedAt       DateTime? @map("revoked_at")
+  createdByUserId String?   @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy User?  @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([createdByUserId])
+  @@map("api_keys")
 }
 
 model WhatsappAccount {

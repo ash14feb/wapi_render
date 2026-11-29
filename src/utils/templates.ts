@@ -82,7 +82,9 @@ export function validateTemplateContent(input: {
       }
     });
 
-    if (/\{\{\d+\}\}(?=[^\s.,;:!?)\]}'"-])/.test(trimmed) || /[^\s.,;:!?(\[{'"-]\{\{\d+\}\}/.test(trimmed)) {
+    // Meta only treats letters/digits as "text" next to a variable; formatting
+    // marks (* _ ~ `), currency symbols (₹, €) and emoji are valid separators.
+    if (/\{\{\d+\}\}(?=[\p{L}\p{N}])/u.test(trimmed) || /[\p{L}\p{N}]\{\{\d+\}\}/u.test(trimmed)) {
       issues.push({
         field: "bodyText",
         message: "Variables must be separated from adjacent text by a space or punctuation",

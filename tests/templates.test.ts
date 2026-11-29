@@ -135,6 +135,25 @@ describe("validateTemplateContent", () => {
     expect(validateTemplateContent({ ...ok, bodyText: "Hi\u00A0{{1}}, your order is ready today.", examples: ["Sarah"] }).length).toBeGreaterThan(0);
   });
 
+  it("allows variables next to formatting marks, currency symbols and emoji", () => {
+    const body = [
+      "🎮 *GAMING ARCADE*",
+      "",
+      "Hi *{{1}}!*",
+      "Thank you for your visit!",
+      "",
+      "🧾 *PAYMENT RECEIPT*",
+      "",
+      "📱 Phone: {{2}}",
+      "💰 *Total Amount Paid: ₹{{3}}*",
+      "🧾 *GST: ₹{{4}}*",
+      "",
+      "We'd love to hear your feedback!",
+    ].join("\n");
+    expect(validateTemplateContent({ ...ok, bodyText: body, examples: ["Asha", "9999999999", "500", "90"] })).toEqual([]);
+    expect(validateTemplateContent({ ...ok, bodyText: "Hi *{{1}}*, your order is ready today.", examples: ["Sarah"] })).toEqual([]);
+  });
+
   it("rejects non-sequential variable numbering", () => {
     const gaps = validateTemplateContent({ ...ok, bodyText: "Hi {{1}}, order {{3}} is ready today.", examples: ["a", "b"] });
     expect(gaps).toContainEqual(expect.objectContaining({ field: "bodyText", message: expect.stringContaining("sequentially") }));

@@ -18,6 +18,9 @@ import { googleRouter } from "./routes/google.routes";
 import { instagramRouter } from "./routes/instagram.routes";
 import { flowsRouter } from "./routes/flows.routes";
 import { aiRouter } from "./routes/ai.routes";
+import { apiKeysRouter } from "./routes/apiKeys.routes";
+import { publicRouter } from "./routes/public.routes";
+import { publicDocsRouter } from "./routes/publicDocs.routes";
 import { errorHandler } from "./middleware/errorHandler";
 
 export function createApp(): express.Express {
@@ -77,6 +80,11 @@ export function createApp(): express.Express {
   app.use("/api/v1", instagramRouter);
   app.use("/api/v1", flowsRouter);
   app.use("/api/v1", aiRouter);
+  app.use("/api/v1", apiKeysRouter);
+
+  // Public tenant API — API-key auth only, isolated from /api/v1.
+  app.use("/api/public", publicDocsRouter);
+  app.use("/api/public/v1", publicRouter);
 
   app.use(errorHandler);
 
