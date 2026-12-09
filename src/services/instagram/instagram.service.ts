@@ -327,6 +327,73 @@ export async function listComments(
   }));
 }
 
+/** Public reply from the connected account to a customer comment. */
+export async function replyToComment(tenantId: string, commentId: string, message: string) {
+  const comment = await prisma.instagramComment.findFirst({
+    where: { id: commentId, tenantId },
+    include: { account: { include: { connection: true } } },
+  });
+  if (!comment) {
+    throw new InstagramServiceError("INSTAGRAM_COMMENT_NOT_FOUND", "Comment not found", 404);
+  }
+  if (comment.account.status !== "ACTIVE") {
+    throw new InstagramServiceError("INSTAGRAM_ACCOUNT_INACTIVE", "This Instagram account is disconnected", 409);
+  }
+
+  const accessToken = decryptConnectionToken(comment.account.connection.encryptedAccessToken);
+  const version = config.meta.instagramGraphVersion;
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(comment.igCommentId)}/replies`;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ message }),
+    });
+  } catch (err) {
+    throw new InstagramServiceError(
+      "INSTAGRAM_COMMENT_REPLY_FAILED",
+      `Meta request failed: ${err instanceof Error ? err.message : "network error"}`,
+      502,
+    );
+  }
+
+  const body = (await res.json().catch(() => null)) as
+    | { id?: string; error?: { message?: string } }
+    | null;
+  if (!res.ok) {
+    throw new InstagramServiceError(
+      "INSTAGRAM_COMMENT_REPLY_FAILED",
+      body?.error?.message ?? `Instagram reply failed (HTTP ${res.status})`,
+      502,
+    );
+  }
+  if (!body?.id) {
+    throw new InstagramServiceError("INSTAGRAM_COMMENT_REPLY_FAILED", "Instagram did not return a reply id", 502);
+  }
+
+  const igCommentId = String(body.id);
+  const now = new Date();
+  return prisma.instagramComment.upsert({
+    where: { tenantId_igCommentId: { tenantId, igCommentId } },
+    create: {
+      tenantId,
+      instagramAccountId: comment.instagramAccountId,
+      igCommentId,
+      mediaId: comment.mediaId,
+      mediaProductType: comment.mediaProductType,
+      parentId: comment.igCommentId,
+      fromIgUserId: comment.account.igUserId,
+      fromUsername: comment.account.username,
+      text: message,
+      status: "ACTIVE",
+      commentedAt: now,
+    },
+    update: { text: message, status: "ACTIVE" },
+  });
+}
+
 export async function getThread(tenantId: string, conversationId: string) {
   const conversation = await prisma.instagramConversation.findFirst({
     where: { id: conversationId, tenantId },

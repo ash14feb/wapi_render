@@ -18,6 +18,7 @@ import {
   listConversations,
   markConversationRead,
   processInstagramWebhook,
+  replyToComment,
   resubscribeTenant,
   sendInstagramText,
 } from "../services/instagram/instagram.service";
@@ -207,6 +208,28 @@ export async function instagramComments(req: Request, res: Response): Promise<vo
   try {
     const items = await listComments(tid, accountId, limit);
     sendSuccess(res, { items });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+const commentReplySchema = z.object({ message: z.string().trim().min(1).max(2200) });
+
+/** POST /api/v1/integrations/instagram/comments/:id/reply (auth) — public reply. */
+export async function instagramCommentReply(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  const parsed = commentReplySchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "message is required (max 2200 chars)", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    const comment = await replyToComment(tid, req.params.id, parsed.data.message);
+    sendSuccess(res, { comment });
   } catch (err) {
     fail(res, err);
   }
