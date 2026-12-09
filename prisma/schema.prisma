@@ -40,6 +40,10 @@ model Tenant {
   aiConversationStates AiConversationState[]
   aiResponseLogs    AiResponseLog[]
   apiKeys           ApiKey[]
+  instagramConnection InstagramConnection?
+  instagramAccounts InstagramAccount[]
+  instagramConversations InstagramConversation[]
+  instagramMessages  InstagramMessage[]
 
   @@map("tenants")
 }
@@ -536,6 +540,100 @@ model AiConversationState {
 
   @@index([tenantId])
   @@map("ai_conversation_states")
+}
+
+/// One Meta "Instagram API with Unified Login" connection per tenant.
+/// The Business Integration System User Access Token covers every Instagram
+/// account the client shared; accounts are stored in InstagramAccount.
+model InstagramConnection {
+  id                   String    @id @default(cuid())
+  tenantId             String    @unique @map("tenant_id")
+  businessId           String?   @map("business_id")
+  encryptedAccessToken String    @map("encrypted_access_token") @db.Text
+  tokenExpiresAt       DateTime? @map("token_expires_at")
+  scopes               String?   @db.Text
+  status               String    @default("ACTIVE")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  accounts InstagramAccount[]
+
+  @@map("instagram_connections")
+}
+
+/// An Instagram professional account shared with the app during Unified Login.
+/// igUserId is the professional account id used as the path id in Graph calls
+/// and as entry.id in webhook payloads.
+model InstagramAccount {
+  id            String    @id @default(cuid())
+  tenantId      String    @map("tenant_id")
+  connectionId  String    @map("connection_id")
+  igUserId      String    @unique @map("ig_user_id")
+  username      String?
+  name          String?
+  profilePicUrl String?   @map("profile_pic_url") @db.Text
+  status        String    @default("ACTIVE")
+  subscribedAt  DateTime? @map("subscribed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection    InstagramConnection     @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  conversations InstagramConversation[]
+
+  @@index([tenantId])
+  @@map("instagram_accounts")
+}
+
+/// Standalone Instagram DM thread (separate from the WhatsApp inbox).
+model InstagramConversation {
+  id                 String    @id @default(cuid())
+  tenantId           String    @map("tenant_id")
+  instagramAccountId String    @map("instagram_account_id")
+  /// Instagram-scoped id (IGSID) of the customer.
+  igUserId           String    @map("ig_user_id")
+  username           String?
+  name               String?
+  lastMessageText    String?   @map("last_message_text") @db.Text
+  lastMessageAt      DateTime? @map("last_message_at")
+  unreadCount        Int       @default(0) @map("unread_count")
+  status             String    @default("OPEN")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account    InstagramAccount     @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  messages   InstagramMessage[]
+
+  @@unique([instagramAccountId, igUserId])
+  @@index([tenantId, lastMessageAt])
+  @@index([tenantId, status])
+  @@map("instagram_conversations")
+}
+
+model InstagramMessage {
+  id               String    @id @default(cuid())
+  tenantId         String    @map("tenant_id")
+  conversationId   String    @map("conversation_id")
+  /// Meta message id (mid). Unique per tenant for webhook idempotency.
+  igMessageId      String?   @map("ig_message_id")
+  direction        String
+  messageType      String    @default("TEXT") @map("message_type")
+  textContent      String?   @map("text_content") @db.Text
+  attachmentsJson  String?   @map("attachments_json") @db.Text
+  status           String    @default("DELIVERED")
+  errorMessage     String?   @map("error_message") @db.Text
+  messageTimestamp DateTime? @map("message_timestamp")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation InstagramConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, igMessageId])
+  @@index([conversationId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("instagram_messages")
 }
 
 model AiResponseLog {

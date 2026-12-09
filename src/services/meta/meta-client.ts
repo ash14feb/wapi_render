@@ -479,9 +479,11 @@ export interface ExchangeCodeParams {
   appSecret: string;
   code: string;
   redirectUri?: string;
+  /** Graph version for the token exchange. Defaults to the WhatsApp Embedded Signup version. */
+  graphVersion?: string;
 }
 
-/** Exchange an Embedded Signup `code` for a business access token (server-side only). */
+/** Exchange an Embedded Signup or Unified Login `code` for an access token (server-side only). */
 export async function exchangeSignupCode(
   params: ExchangeCodeParams,
   fetchFn: FetchFn = fetch,
@@ -495,7 +497,7 @@ export async function exchangeSignupCode(
     code: params.code,
     ...(params.redirectUri ? { redirect_uri: params.redirectUri } : {}),
   });
-  const url = `https://graph.facebook.com/${sanitizeVersion("v21.0")}/oauth/access_token?${qs.toString()}`;
+  const url = `https://graph.facebook.com/${sanitizeVersion(params.graphVersion ?? "v21.0")}/oauth/access_token?${qs.toString()}`;
   let res: Response;
   try {
     res = await fetchFn(url);
@@ -832,4 +834,141 @@ export async function sendFlowMessage(params: SendFlowParams, fetchFn: FetchFn =
     },
     fetchFn,
   );
+}
+
+// ---------- Instagram API with Unified Login ----------
+
+export interface InstagramAccountInfo {
+  id: string;
+  username?: string;
+  name?: string;
+  profilePictureUrl?: string;
+}
+
+/**
+ * Build the Facebook Login for Business dialog URL for an "API setup with
+ * Unified login" configuration. Clients log in with Instagram or Facebook and
+ * pick a business portfolio + Instagram account.
+ */
+export function buildInstagramLoginUrl(params: {
+  appId: string;
+  configId: string;
+  redirectUri: string;
+  state: string;
+  graphVersion: string;
+}): string {
+  const version = sanitizeVersion(params.graphVersion);
+  const qs = new URLSearchParams({
+    client_id: params.appId,
+    config_id: params.configId,
+    response_type: "code",
+    redirect_uri: params.redirectUri,
+    state: params.state,
+  });
+  return `https://www.facebook.com/${version}/dialog/oauth?${qs.toString()}`;
+}
+
+/**
+ * GET /me/assigned_instagram_accounts — every Instagram account the client
+ * shared during Unified Login. One token covers all of them.
+ */
+export async function listAssignedInstagramAccounts(
+  params: { accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<InstagramAccountInfo[]> {
+  const version = sanitizeVersion(params.graphVersion);
+  let url: string | undefined =
+    `https://graph.facebook.com/${version}/me/assigned_instagram_accounts` +
+    `?fields=id,username,name,profile_picture_url&limit=100`;
+  const all: InstagramAccountInfo[] = [];
+  for (let page = 0; page < 10 && url; page += 1) {
+    let res: Response;
+    try {
+      res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.accessToken}` } });
+    } catch (err) {
+      throw new MetaApiError(`Meta request failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+    }
+    const data = (await res.json().catch(() => null)) as {
+      data?: Array<{ id?: string; username?: string; name?: string; profile_picture_url?: string }>;
+      paging?: { next?: string };
+      error?: { message?: string; code?: number };
+    } | null;
+    if (!res.ok || !data) {
+      throw new MetaApiError(data?.error?.message ?? `Meta API error (HTTP ${res.status})`, res.status, data, data?.error?.code);
+    }
+    for (const a of data.data ?? []) {
+      if (a.id) {
+        all.push({ id: a.id, username: a.username, name: a.name, profilePictureUrl: a.profile_picture_url });
+      }
+    }
+    url = data.paging?.next;
+  }
+  return all;
+}
+
+/** Best-effort username/name/picture lookup for a customer IGSID (never fatal). */
+export async function fetchInstagramProfile(
+  params: { igsid: string; accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ username?: string; name?: string; profilePicUrl?: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.igsid)}` +
+    `?fields=username,name,profile_pic`;
+  try {
+    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.accessToken}` } });
+    if (!res.ok) return {};
+    const data = (await res.json().catch(() => null)) as { username?: string; name?: string; profile_pic?: string } | null;
+    if (!data) return {};
+    return { username: data.username, name: data.name, profilePicUrl: data.profile_pic };
+  } catch {
+    return {};
+  }
+}
+
+const INSTAGRAM_DEFAULT_FIELDS =
+  "messages,message_reactions,messaging_postbacks,messaging_referral,messaging_seen";
+
+/**
+ * POST /{ig-user-id}/subscribed_apps — required on Unified Login so the app
+ * receives DMs for each shared Instagram account.
+ */
+export async function subscribeInstagramAccount(
+  params: { igUserId: string; accessToken: string; graphVersion: string; fields?: string },
+  fetchFn: FetchFn = fetch,
+): Promise<void> {
+  const version = sanitizeVersion(params.graphVersion);
+  const fields = params.fields ?? INSTAGRAM_DEFAULT_FIELDS;
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.igUserId)}/subscribed_apps` +
+    `?subscribed_fields=${encodeURIComponent(fields)}`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, { method: "POST", headers: { Authorization: `Bearer ${params.accessToken}` } });
+  } catch (err) {
+    throw new MetaApiError(`Meta subscribe failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number } } | null;
+    throw new MetaApiError(data?.error?.message ?? `Subscribe failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
+}
+
+/** DELETE /{ig-user-id}/subscribed_apps — called on disconnect. */
+export async function unsubscribeInstagramAccount(
+  params: { igUserId: string; accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<void> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.igUserId)}/subscribed_apps`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, { method: "DELETE", headers: { Authorization: `Bearer ${params.accessToken}` } });
+  } catch (err) {
+    throw new MetaApiError(`Meta unsubscribe failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number } } | null;
+    throw new MetaApiError(data?.error?.message ?? `Unsubscribe failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
 }

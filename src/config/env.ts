@@ -29,6 +29,12 @@ export const config = {
     systemUserAccessToken: process.env.META_SYSTEM_USER_ACCESS_TOKEN ?? "",
     configId: process.env.META_CONFIG_ID ?? "",
     redirectUri: process.env.META_REDIRECT_URI ?? "",
+    /** Login configuration id from "API setup with Unified login" (not the WhatsApp one). */
+    instagramConfigId: process.env.INSTAGRAM_CONFIG_ID ?? "",
+    instagramRedirectUri:
+      (process.env.INSTAGRAM_REDIRECT_URI || "").trim() ||
+      `${resolvedApiUrl}/api/v1/integrations/instagram/callback`,
+    instagramGraphVersion: process.env.INSTAGRAM_GRAPH_VERSION ?? "v27.0",
   },
   shopify: {
     apiKey: process.env.SHOPIFY_API_KEY ?? "",

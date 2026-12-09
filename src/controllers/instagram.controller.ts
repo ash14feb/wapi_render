@@ -1,19 +1,64 @@
 import type { Request, Response } from "express";
+import jwt from "jsonwebtoken";
 import { z } from "zod";
+import { config, primaryFrontendUrl } from "../config/env";
+import { prisma } from "../config/prisma";
 import { parseVerifyQuery, verifyMetaSignature } from "../utils/webhook";
 import { sendError, sendSuccess } from "../utils/response";
-import { processInstagramWebhook, sendInstagramText } from "../services/instagram/instagram.service";
-import { prisma } from "../config/prisma";
+import { MetaApiError } from "../services/meta/meta-client";
+import {
+  InstagramServiceError,
+  connectTenant,
+  disconnectTenant,
+  getConnection,
+  getThread,
+  instagramConfigured,
+  instagramLoginUrl,
+  listConversations,
+  markConversationRead,
+  processInstagramWebhook,
+  sendInstagramText,
+} from "../services/instagram/instagram.service";
+
+const stateSecret = (): string => config.jwtAccessSecret || "dev";
+
+function tenantId(req: Request): string | null {
+  return req.auth?.tenantId ?? null;
+}
+
+function fail(res: Response, err: unknown): void {
+  if (err instanceof InstagramServiceError) {
+    sendError(res, err.code, err.message, err.status);
+    return;
+  }
+  if (err instanceof MetaApiError) {
+    sendError(res, "META_API_ERROR", err.message, err.status);
+    return;
+  }
+  sendError(
+    res,
+    "INSTAGRAM_ERROR",
+    err instanceof Error ? err.message : "Instagram integration error",
+    500,
+  );
+}
+
+function goToIntegrations(res: Response, params: string): void {
+  res.redirect(`${primaryFrontendUrl()}/integrations?${params}`);
+}
 
 /** GET /api/v1/webhooks/instagram — Meta challenge verification (same VERIFY_TOKEN as WhatsApp). */
 export function verifyInstagram(req: Request, res: Response): void {
   const result = parseVerifyQuery(req.query as Record<string, string>);
-  if (!result.ok) { sendError(res, "WEBHOOK_VERIFY_FAILED", "Webhook verification failed", 403); return; }
+  if (!result.ok) {
+    sendError(res, "WEBHOOK_VERIFY_FAILED", "Webhook verification failed", 403);
+    return;
+  }
   res.status(200).type("text/plain").send(result.challenge);
 }
 
-/** POST /api/v1/webhooks/instagram — inbound DMs/comments. HMAC-verified, fast-ack. */
-export async function receiveInstagram(req: Request, res: Response): Promise<void> {
+/** POST /api/v1/webhooks/instagram — inbound Unified Login DMs. HMAC-verified, fast-ack. */
+export function receiveInstagram(req: Request, res: Response): void {
   const appSecret = process.env.META_APP_SECRET ?? "";
   const altSecret = process.env.META_APP_SECRET_IG ?? "";
   if (appSecret || altSecret) {
@@ -22,62 +67,195 @@ export async function receiveInstagram(req: Request, res: Response): Promise<voi
     const okPrimary = appSecret ? verifyMetaSignature(raw, sig, appSecret) : false;
     const okAlt = altSecret ? verifyMetaSignature(raw, sig, altSecret) : false;
     if (!okPrimary && !okAlt) {
-      try {
-        await prisma.webhookEvent.create({
+      void prisma.webhookEvent
+        .create({
           data: {
             eventType: "instagram:auth_failed",
             externalEventId: `ig:authfail:${Date.now()}`,
-            payloadJson: JSON.stringify({ hint: "HMAC mismatch — check META_APP_SECRET", hasSig: !!req.headers["x-hub-signature-256"] }).slice(0, 2000),
+            payloadJson: JSON.stringify({
+              hint: "HMAC mismatch — check META_APP_SECRET",
+              hasSig: !!sig,
+            }).slice(0, 2000),
             processingStatus: "FAILED",
             errorMessage: "HMAC mismatch",
           },
-        });
-      } catch { /* ignore */ }
+        })
+        .catch(() => undefined);
       sendError(res, "WEBHOOK_SIGNATURE_INVALID", "Invalid webhook signature", 403);
       return;
     }
   }
-  try {
-    const summary = await processInstagramWebhook(req.body);
-    sendSuccess(res, { ack: true, ...summary });
-  } catch {
-    sendSuccess(res, { ack: true, applied: 0 });
-  }
+
+  // Ack immediately; Meta retries on timeouts and the mid dedupe makes it safe.
+  setImmediate(() => {
+    void processInstagramWebhook(req.body).catch(() => undefined);
+  });
+  sendSuccess(res, { ack: true });
 }
 
-const sendSchema = z.object({ to: z.string().min(1).max(64), text: z.string().min(1).max(1000) });
-
-/** POST /api/v1/integrations/instagram/send (auth) — reply to an IG user. */
-export async function instagramSend(req: Request, res: Response): Promise<void> {
-  const parsed = sendSchema.safeParse(req.body);
-  if (!parsed.success) { sendError(res, "VALIDATION_ERROR", "to + text required", 400, parsed.error.flatten()); return; }
-  try {
-    const messageId = await sendInstagramText(parsed.data.to, parsed.data.text);
-    sendSuccess(res, { messageId });
-  } catch (err) {
-    sendError(res, "INSTAGRAM_SEND_FAILED", err instanceof Error ? err.message : "Send failed", 502);
+/** GET /api/v1/integrations/instagram/status (auth) — connection state for the UI. */
+export async function instagramStatus(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
   }
-}
-
-/** GET /api/v1/integrations/instagram/events (auth) — recent IG DMs. */
-export async function instagramEvents(_req: Request, res: Response): Promise<void> {
   try {
-    const rows = await prisma.webhookEvent.findMany({
-      where: { eventType: { startsWith: "instagram:" } },
-      orderBy: { receivedAt: "desc" },
-      take: 20,
-      select: { eventType: true, payloadJson: true, receivedAt: true },
-    });
+    const connection = await getConnection(tid);
     sendSuccess(res, {
-      events: rows.map((r) => {
-        try {
-          const p = JSON.parse(r.payloadJson) as { senderId?: string; text?: string };
-          if (r.eventType === "instagram:test") return { senderId: "meta-test", text: "webhook test ping OK", receivedAt: r.receivedAt };
-          return { senderId: p.senderId ?? "?", text: p.text ?? "", receivedAt: r.receivedAt };
-        } catch { return { senderId: "?", text: "", receivedAt: r.receivedAt }; }
-      }),
+      configured: instagramConfigured(),
+      connected: !!connection && connection.status === "ACTIVE",
+      tokenExpiresAt: connection?.tokenExpiresAt ?? null,
+      accounts:
+        connection?.accounts.map((a) => ({
+          igUserId: a.igUserId,
+          username: a.username,
+          name: a.name,
+          profilePicUrl: a.profilePicUrl,
+          status: a.status,
+          subscribed: Boolean(a.subscribedAt),
+        })) ?? [],
     });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** POST /api/v1/integrations/instagram/connect (auth) → { loginUrl } */
+export function instagramConnect(req: Request, res: Response): void {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  if (!instagramConfigured()) {
+    sendError(
+      res,
+      "INSTAGRAM_NOT_CONFIGURED",
+      "Set META_APP_ID, META_APP_SECRET and INSTAGRAM_CONFIG_ID in the API environment",
+      503,
+    );
+    return;
+  }
+  const state = jwt.sign(
+    { tenantId: tid, userId: req.auth?.userId, purpose: "instagram_connect" },
+    stateSecret(),
+    { expiresIn: "10m" },
+  );
+  sendSuccess(res, { loginUrl: instagramLoginUrl(state) });
+}
+
+/** GET /api/v1/integrations/instagram/callback?code&state (public, Facebook redirects here). */
+export async function instagramCallback(req: Request, res: Response): Promise<void> {
+  const q = req.query as Record<string, string | undefined>;
+  if (q.error) {
+    const reason = q.error_description ?? q.error_reason ?? q.error;
+    goToIntegrations(res, `instagram=error&reason=${encodeURIComponent(reason)}`);
+    return;
+  }
+  if (!q.code || !q.state) {
+    res.status(400).send("Missing code/state");
+    return;
+  }
+
+  let tenantIdFromState = "";
+  try {
+    const decoded = jwt.verify(q.state, stateSecret()) as { tenantId?: string };
+    if (!decoded.tenantId) throw new Error("Missing tenantId");
+    tenantIdFromState = decoded.tenantId;
   } catch {
-    sendSuccess(res, { events: [] });
+    res.status(403).send("State expired — reconnect from the app");
+    return;
+  }
+
+  try {
+    const accounts = await connectTenant(tenantIdFromState, q.code);
+    goToIntegrations(res, `instagram=connected&accounts=${accounts.length}`);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "connect_failed";
+    goToIntegrations(res, `instagram=error&reason=${encodeURIComponent(reason)}`);
+  }
+}
+
+/** DELETE /api/v1/integrations/instagram/disconnect (auth) */
+export async function instagramDisconnect(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  try {
+    await disconnectTenant(tid);
+    sendSuccess(res, { disconnected: true });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** GET /api/v1/integrations/instagram/conversations?accountId= (auth) */
+export async function instagramConversations(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  const accountId = typeof req.query.accountId === "string" ? req.query.accountId : undefined;
+  try {
+    const items = await listConversations(tid, accountId);
+    sendSuccess(res, { items });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** GET /api/v1/integrations/instagram/conversations/:id (auth) — thread + messages. */
+export async function instagramThread(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  try {
+    const thread = await getThread(tid, req.params.id);
+    sendSuccess(res, thread);
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+const sendSchema = z.object({ text: z.string().trim().min(1).max(1000) });
+
+/** POST /api/v1/integrations/instagram/conversations/:id/messages (auth) */
+export async function instagramSendMessage(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  const parsed = sendSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "text is required (max 1000 chars)", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    const message = await sendInstagramText(tid, req.params.id, parsed.data.text);
+    sendSuccess(res, { message });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** POST /api/v1/integrations/instagram/conversations/:id/read (auth) */
+export async function instagramMarkRead(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  try {
+    await markConversationRead(tid, req.params.id);
+    sendSuccess(res, { read: true });
+  } catch (err) {
+    fail(res, err);
   }
 }
