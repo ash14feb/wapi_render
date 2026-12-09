@@ -52,3 +52,4 @@ export function primaryFrontendUrl(): string {
 export function validateRequiredConfig(): void {
   if (!config.databaseUrl) throw new Error("DATABASE_URL is not set");
 }
+//Test
