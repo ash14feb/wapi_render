@@ -5,6 +5,7 @@ import {
   buildInstagramLoginUrl,
   exchangeSignupCode,
   fetchInstagramProfile,
+  INSTAGRAM_MESSAGING_FIELDS,
   listAssignedInstagramAccounts,
   subscribeInstagramAccount,
   unsubscribeInstagramAccount,
@@ -46,6 +47,25 @@ function decryptConnectionToken(encrypted: string): string {
       "Stored Instagram token cannot be decrypted — reconnect the account",
       500,
     );
+  }
+}
+
+/**
+ * Subscribe with the full webhook set (DMs + comments); fall back to
+ * messaging-only if the app configuration lacks instagram_manage_comments.
+ */
+async function subscribeWithFallback(igUserId: string, accessToken: string): Promise<boolean> {
+  const graphVersion = config.meta.instagramGraphVersion;
+  try {
+    await subscribeInstagramAccount({ igUserId, accessToken, graphVersion });
+    return true;
+  } catch {
+    try {
+      await subscribeInstagramAccount({ igUserId, accessToken, graphVersion, fields: INSTAGRAM_MESSAGING_FIELDS });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -129,13 +149,7 @@ export async function connectTenant(
     // elsewhere, the fresh token proves the new owner — take it over.
     await prisma.instagramAccount.deleteMany({ where: { igUserId: account.id, tenantId: { not: tenantId } } });
 
-    const subscribed = await subscribeInstagramAccount({
-      igUserId: account.id,
-      accessToken,
-      graphVersion: version,
-    })
-      .then(() => true)
-      .catch(() => false);
+    const subscribed = await subscribeWithFallback(account.id, accessToken);
 
     const row = await prisma.instagramAccount.upsert({
       where: { igUserId: account.id },
@@ -192,6 +206,25 @@ export async function disconnectTenant(tenantId: string): Promise<void> {
   await prisma.instagramConnection.delete({ where: { tenantId } });
 }
 
+/** Re-apply webhook subscriptions (e.g. after enabling comments) without re-running OAuth. */
+export async function resubscribeTenant(tenantId: string): Promise<{ accounts: number; subscribed: number }> {
+  const connection = await getConnection(tenantId);
+  if (!connection) {
+    throw new InstagramServiceError("INSTAGRAM_NOT_CONNECTED", "Connect an Instagram account first", 404);
+  }
+  const accessToken = decryptConnectionToken(connection.encryptedAccessToken);
+  let subscribed = 0;
+  for (const account of connection.accounts) {
+    const ok = await subscribeWithFallback(account.igUserId, accessToken);
+    await prisma.instagramAccount.update({
+      where: { id: account.id },
+      data: { subscribedAt: ok ? new Date() : null },
+    });
+    if (ok) subscribed += 1;
+  }
+  return { accounts: connection.accounts.length, subscribed };
+}
+
 export interface InstagramConversationView {
   id: string;
   igUserId: string;
@@ -246,6 +279,54 @@ export async function listConversations(
   return rows.map(toConversationView);
 }
 
+export interface InstagramCommentView {
+  id: string;
+  igCommentId: string;
+  mediaId: string | null;
+  mediaProductType: string | null;
+  parentId: string | null;
+  fromIgUserId: string | null;
+  fromUsername: string | null;
+  text: string | null;
+  status: string;
+  commentedAt: Date | null;
+  createdAt: Date;
+  account: { igUserId: string; username: string | null; name: string | null; profilePicUrl: string | null };
+}
+
+export async function listComments(
+  tenantId: string,
+  accountIgUserId?: string,
+  limit = 200,
+): Promise<InstagramCommentView[]> {
+  const rows = await prisma.instagramComment.findMany({
+    where: {
+      tenantId,
+      status: "ACTIVE",
+      ...(accountIgUserId ? { account: { igUserId: accountIgUserId } } : {}),
+    },
+    orderBy: [{ commentedAt: "desc" }, { createdAt: "desc" }],
+    take: Math.min(Math.max(limit, 1), 500),
+    include: {
+      account: { select: { igUserId: true, username: true, name: true, profilePicUrl: true } },
+    },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    igCommentId: row.igCommentId,
+    mediaId: row.mediaId,
+    mediaProductType: row.mediaProductType,
+    parentId: row.parentId,
+    fromIgUserId: row.fromIgUserId,
+    fromUsername: row.fromUsername,
+    text: row.text,
+    status: row.status,
+    commentedAt: row.commentedAt,
+    createdAt: row.createdAt,
+    account: row.account,
+  }));
+}
+
 export async function getThread(tenantId: string, conversationId: string) {
   const conversation = await prisma.instagramConversation.findFirst({
     where: { id: conversationId, tenantId },
@@ -256,10 +337,19 @@ export async function getThread(tenantId: string, conversationId: string) {
   if (!conversation) {
     throw new InstagramServiceError("INSTAGRAM_CONVERSATION_NOT_FOUND", "Conversation not found", 404);
   }
-  const messages = await prisma.instagramMessage.findMany({
+  const rows = await prisma.instagramMessage.findMany({
     where: { conversationId, tenantId },
     orderBy: { createdAt: "asc" },
     take: 500,
+  });
+  // Safety net for rows stored before idempotent inserts / without the unique
+  // index: one bubble per Meta mid.
+  const seen = new Set<string>();
+  const messages = rows.filter((m) => {
+    if (!m.igMessageId) return true;
+    if (seen.has(m.igMessageId)) return false;
+    seen.add(m.igMessageId);
+    return true;
   });
   return { conversation: toConversationView(conversation), messages };
 }
@@ -320,8 +410,12 @@ export async function sendInstagramText(tenantId: string, conversationId: string
 
   const mid = body?.message_id ?? body?.id ?? null;
   const now = new Date();
-  let message;
-  try {
+  // The echo webhook can beat this response; don't insert a second row.
+  const existingByMid = mid
+    ? await prisma.instagramMessage.findFirst({ where: { tenantId, igMessageId: mid } })
+    : null;
+  let message = existingByMid;
+  if (!message) try {
     message = await prisma.instagramMessage.create({
       data: {
         tenantId,
@@ -409,9 +503,120 @@ export async function processInstagramWebhook(payload: unknown): Promise<{ appli
     for (const event of events) {
       applied += await handleMessagingEvent(account, accessToken, event);
     }
+
+    const changes = Array.isArray(entry.changes) ? (entry.changes as Array<Record<string, any>>) : [];
+    for (const change of changes) {
+      applied += await handleCommentChange(account, entry, change);
+    }
   }
 
   return { applied };
+}
+
+function toDate(value: unknown): Date | null {
+  if (value === undefined || value === null || value === "") return null;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    const parsed = new Date(String(value));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return new Date(numeric < 1e12 ? numeric * 1000 : numeric);
+}
+
+/**
+ * `comments` / `live_comments` webhook: Unified Login sends value.comment_id,
+ * Business Login sends value.id. Stored separately from DM conversations.
+ */
+async function handleCommentChange(
+  account: AccountForWebhook,
+  entry: Record<string, unknown>,
+  change: Record<string, any>,
+): Promise<number> {
+  const field = String(change?.field ?? "");
+  if (field !== "comments" && field !== "live_comments") return 0;
+
+  const raw = change?.value;
+  const values = Array.isArray(raw) ? raw : [raw];
+  let applied = 0;
+
+  for (const item of values) {
+    const value = item as Record<string, any> | null | undefined;
+    if (!value) continue;
+    const commentId = value.comment_id ?? value.id;
+    if (!commentId) continue;
+    const igCommentId = String(commentId);
+    const media = (value.media ?? {}) as Record<string, any>;
+    const from = (value.from ?? {}) as Record<string, any>;
+    const deleted =
+      value.deleted === true ||
+      value.verb === "remove" ||
+      value.verb === "delete" ||
+      value.action === "remove";
+
+    if (deleted) {
+      await prisma.instagramComment.updateMany({
+        where: { tenantId: account.tenantId, igCommentId },
+        data: { status: "DELETED" },
+      });
+    } else {
+      const data = {
+        instagramAccountId: account.id,
+        mediaId: media.id ? String(media.id) : value.media_id ? String(value.media_id) : null,
+        mediaProductType: media.media_product_type ? String(media.media_product_type) : null,
+        parentId: value.parent_id ? String(value.parent_id) : null,
+        fromIgUserId: from.id ? String(from.id) : null,
+        fromUsername: from.username ? String(from.username) : null,
+        text: typeof value.text === "string" ? value.text.slice(0, 2000) : null,
+        status: "ACTIVE",
+        commentedAt: toDate(value.timestamp) ?? toDate(entry?.time),
+      };
+      await prisma.instagramComment.upsert({
+        where: { tenantId_igCommentId: { tenantId: account.tenantId, igCommentId } },
+        create: { tenantId: account.tenantId, igCommentId, ...data },
+        update: data,
+      });
+    }
+
+    await prisma.webhookEvent
+      .create({
+        data: {
+          tenantId: account.tenantId,
+          eventType: `instagram:${deleted ? "comment_removed" : "comment"}`,
+          externalEventId: `ig:c:${igCommentId}${deleted ? ":removed" : ""}`,
+          payloadJson: JSON.stringify({ field, value }).slice(0, 20000),
+          processingStatus: "PROCESSED",
+        },
+      })
+      .catch(() => undefined);
+    applied += 1;
+  }
+
+  return applied;
+}
+
+const OUTBOUND_TWIN_WINDOW_MS = 5000;
+
+/**
+ * Instagram can echo a business-sent message with a different mid than the
+ * send API response. Match the row we just stored instead of inserting a twin.
+ */
+async function findRecentOutboundTwin(
+  tenantId: string,
+  conversationId: string,
+  messageType: string,
+  text: string | null,
+) {
+  return prisma.instagramMessage.findFirst({
+    where: {
+      tenantId,
+      conversationId,
+      direction: "OUTBOUND",
+      messageType,
+      ...(text ? { textContent: text } : {}),
+      createdAt: { gte: new Date(Date.now() - OUTBOUND_TWIN_WINDOW_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+  });
 }
 
 async function handleMessagingEvent(
@@ -425,8 +630,30 @@ async function handleMessagingEvent(
   const counterpartId = isEcho ? recipientId : senderId;
   if (!counterpartId) return 0;
 
-  // Seen receipts: clear the unread badge, nothing to store as a message.
+  // Seen receipt: mark outbound messages up to the read watermark as READ
+  // (everything sent before the seen mid was also seen) and clear the badge.
   if (event?.read) {
+    const readMid = event.read?.mid ? String(event.read.mid) : "";
+    if (readMid) {
+      const watermark = await prisma.instagramMessage.findFirst({
+        where: { tenantId: account.tenantId, igMessageId: readMid },
+        select: { conversationId: true, createdAt: true },
+      });
+      if (watermark) {
+        await prisma.instagramMessage
+          .updateMany({
+            where: {
+              tenantId: account.tenantId,
+              conversationId: watermark.conversationId,
+              direction: "OUTBOUND",
+              status: { not: "READ" },
+              createdAt: { lte: watermark.createdAt },
+            },
+            data: { status: "READ" },
+          })
+          .catch(() => undefined);
+      }
+    }
     await prisma.instagramConversation
       .updateMany({
         where: { tenantId: account.tenantId, instagramAccountId: account.id, igUserId: counterpartId },
@@ -462,6 +689,29 @@ async function handleMessagingEvent(
     },
     update: { lastMessageText: preview, lastMessageAt: timestamp },
   });
+
+  // Idempotency that doesn't depend on the DB unique index: Meta retries the
+  // same webhook and echoes our own sends, either of which could double-insert.
+  if (mid) {
+    const already = await prisma.instagramMessage.findFirst({
+      where: { tenantId: account.tenantId, igMessageId: String(mid) },
+      select: { id: true },
+    });
+    if (already) return 0;
+  }
+  if (isEcho) {
+    // Some IG echoes carry a different mid than the send API response — adopt
+    // the row we stored for this send instead of inserting a twin bubble.
+    const twin = await findRecentOutboundTwin(account.tenantId, conversation.id, messageType, text);
+    if (twin) {
+      if (mid && twin.igMessageId !== mid) {
+        await prisma.instagramMessage
+          .update({ where: { id: twin.id }, data: { igMessageId: String(mid) } })
+          .catch(() => undefined);
+      }
+      return 0;
+    }
+  }
 
   let created = false;
   try {

@@ -14,9 +14,11 @@ import {
   getThread,
   instagramConfigured,
   instagramLoginUrl,
+  listComments,
   listConversations,
   markConversationRead,
   processInstagramWebhook,
+  resubscribeTenant,
   sendInstagramText,
 } from "../services/instagram/instagram.service";
 
@@ -187,6 +189,39 @@ export async function instagramDisconnect(req: Request, res: Response): Promise<
   try {
     await disconnectTenant(tid);
     sendSuccess(res, { disconnected: true });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** GET /api/v1/integrations/instagram/comments?accountId=&limit= (auth) */
+export async function instagramComments(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  const accountId = typeof req.query.accountId === "string" ? req.query.accountId : undefined;
+  const requestedLimit = Number(req.query.limit);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 200;
+  try {
+    const items = await listComments(tid, accountId, limit);
+    sendSuccess(res, { items });
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
+/** POST /api/v1/integrations/instagram/resubscribe (auth) — re-apply webhook fields. */
+export async function instagramResubscribe(req: Request, res: Response): Promise<void> {
+  const tid = tenantId(req);
+  if (!tid) {
+    sendError(res, "UNAUTHORIZED", "Missing auth", 401);
+    return;
+  }
+  try {
+    const result = await resubscribeTenant(tid);
+    sendSuccess(res, result);
   } catch (err) {
     fail(res, err);
   }

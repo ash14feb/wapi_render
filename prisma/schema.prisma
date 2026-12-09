@@ -44,6 +44,7 @@ model Tenant {
   instagramAccounts InstagramAccount[]
   instagramConversations InstagramConversation[]
   instagramMessages  InstagramMessage[]
+  instagramComments  InstagramComment[]
 
   @@map("tenants")
 }
@@ -581,6 +582,7 @@ model InstagramAccount {
   tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   connection    InstagramConnection     @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   conversations InstagramConversation[]
+  comments      InstagramComment[]
 
   @@index([tenantId])
   @@map("instagram_accounts")
@@ -634,6 +636,35 @@ model InstagramMessage {
   @@index([conversationId, createdAt])
   @@index([tenantId, createdAt])
   @@map("instagram_messages")
+}
+
+/// Post/live comment delivered by the `comments` webhook field. Separate from
+/// DMs so comment events never touch conversation tables.
+model InstagramComment {
+  id                 String    @id @default(cuid())
+  tenantId           String    @map("tenant_id")
+  instagramAccountId String    @map("instagram_account_id")
+  igCommentId        String    @map("ig_comment_id")
+  mediaId            String?   @map("media_id")
+  mediaProductType   String?   @map("media_product_type")
+  /// Set when the comment is a reply to another comment.
+  parentId           String?   @map("parent_id")
+  fromIgUserId       String?   @map("from_ig_user_id")
+  fromUsername       String?   @map("from_username")
+  text               String?   @db.Text
+  status             String    @default("ACTIVE")
+  commentedAt        DateTime? @map("commented_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  account InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, igCommentId])
+  @@index([tenantId, commentedAt])
+  @@index([tenantId, mediaId])
+  @@index([instagramAccountId, mediaId])
+  @@map("instagram_comments")
 }
 
 model AiResponseLog {

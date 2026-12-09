@@ -2,10 +2,12 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth";
 import {
   instagramCallback,
+  instagramComments,
   instagramConnect,
   instagramConversations,
   instagramDisconnect,
   instagramMarkRead,
+  instagramResubscribe,
   instagramSendMessage,
   instagramStatus,
   instagramThread,
@@ -31,3 +33,7 @@ instagramRouter.get("/integrations/instagram/conversations", authenticate, insta
 instagramRouter.get("/integrations/instagram/conversations/:id", authenticate, instagramThread);
 instagramRouter.post("/integrations/instagram/conversations/:id/messages", authenticate, instagramSendMessage);
 instagramRouter.post("/integrations/instagram/conversations/:id/read", authenticate, instagramMarkRead);
+
+// Instagram comments (webhook feed separate from DMs).
+instagramRouter.get("/integrations/instagram/comments", authenticate, instagramComments);
+instagramRouter.post("/integrations/instagram/resubscribe", authenticate, instagramResubscribe);

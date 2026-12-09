@@ -926,8 +926,9 @@ export async function fetchInstagramProfile(
   }
 }
 
-const INSTAGRAM_DEFAULT_FIELDS =
+export const INSTAGRAM_MESSAGING_FIELDS =
   "messages,message_reactions,messaging_postbacks,messaging_referral,messaging_seen";
+export const INSTAGRAM_DEFAULT_FIELDS = `${INSTAGRAM_MESSAGING_FIELDS},comments`;
 
 /**
  * POST /{ig-user-id}/subscribed_apps — required on Unified Login so the app
