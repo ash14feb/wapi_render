@@ -1022,3 +1022,294 @@ export async function unsubscribeInstagramAccount(
     throw new MetaApiError(data?.error?.message ?? `Unsubscribe failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
   }
 }
+
+// ---------- Facebook Pages (Messenger Platform) ----------
+
+export interface FacebookPageInfo {
+  id: string;
+  name?: string;
+  category?: string;
+  link?: string;
+  pictureUrl?: string;
+  /** Page access token — required to send DMs and subscribe webhooks. */
+  accessToken?: string;
+}
+
+/** Same Facebook Login for Business dialog as Instagram, with the Pages configuration. */
+export function buildFacebookLoginUrl(params: {
+  appId: string;
+  configId: string;
+  redirectUri: string;
+  state: string;
+  graphVersion: string;
+}): string {
+  return buildInstagramLoginUrl(params);
+}
+
+async function fetchPageCollection(
+  url: string,
+  accessToken: string,
+  fetchFn: FetchFn,
+): Promise<Array<Record<string, unknown>>> {
+  const all: Array<Record<string, unknown>> = [];
+  let next: string | undefined = url;
+  for (let page = 0; page < 10 && next; page += 1) {
+    let res: Response;
+    try {
+      res = await fetchFn(next, { headers: { Authorization: `Bearer ${accessToken}` } });
+    } catch (err) {
+      throw new MetaApiError(`Meta request failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+    }
+    const data = (await res.json().catch(() => null)) as {
+      data?: Array<Record<string, unknown>>;
+      paging?: { next?: string };
+      error?: { message?: string; code?: number };
+    } | null;
+    if (!res.ok || !data) {
+      throw new MetaApiError(data?.error?.message ?? `Meta API error (HTTP ${res.status})`, res.status, data, data?.error?.code);
+    }
+    all.push(...(data.data ?? []));
+    next = data.paging?.next;
+  }
+  return all;
+}
+
+async function fetchPageAccessToken(
+  pageId: string,
+  accessToken: string,
+  graphVersion: string,
+  fetchFn: FetchFn,
+): Promise<string | undefined> {
+  const version = sanitizeVersion(graphVersion);
+  try {
+    const res = await fetchFn(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(pageId)}?fields=access_token`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    if (!res.ok) return undefined;
+    const data = (await res.json().catch(() => null)) as { access_token?: string } | null;
+    return data?.access_token;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * List Pages shared with the app plus a Page access token for each. Unified
+ * Login system users expose them on /me/accounts; fall back to
+ * /me/assigned_pages for business users that only have the assigned edge.
+ */
+export async function listAssignedFacebookPages(
+  params: { accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<FacebookPageInfo[]> {
+  const version = sanitizeVersion(params.graphVersion);
+  const fields = encodeURIComponent("id,name,category,link,access_token,picture{url}");
+  const base = `https://graph.facebook.com/${version}`;
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = await fetchPageCollection(`${base}/me/accounts?fields=${fields}&limit=100`, params.accessToken, fetchFn);
+  } catch {
+    rows = [];
+  }
+  if (rows.length === 0) {
+    rows = await fetchPageCollection(`${base}/me/assigned_pages?fields=${fields}&limit=100`, params.accessToken, fetchFn);
+  }
+
+  const pages: FacebookPageInfo[] = [];
+  for (const row of rows) {
+    if (!row?.id) continue;
+    const id = String(row.id);
+    let pageToken = typeof row.access_token === "string" ? row.access_token : undefined;
+    if (!pageToken) pageToken = await fetchPageAccessToken(id, params.accessToken, params.graphVersion, fetchFn);
+    const picture = row.picture as { data?: { url?: string } } | undefined;
+    pages.push({
+      id,
+      name: typeof row.name === "string" ? row.name : undefined,
+      category: typeof row.category === "string" ? row.category : undefined,
+      link: typeof row.link === "string" ? row.link : undefined,
+      pictureUrl: picture?.data?.url,
+      accessToken: pageToken,
+    });
+  }
+  return pages;
+}
+
+export const FACEBOOK_MESSAGING_FIELDS =
+  "messages,message_echoes,messaging_postbacks,messaging_referrals,message_reads";
+export const FACEBOOK_DEFAULT_FIELDS = `${FACEBOOK_MESSAGING_FIELDS},feed`;
+
+/** POST /{page-id}/subscribed_apps — Page webhook subscription (needs a Page token). */
+export async function subscribeFacebookPage(
+  params: { pageId: string; pageAccessToken: string; graphVersion: string; fields?: string },
+  fetchFn: FetchFn = fetch,
+): Promise<void> {
+  const version = sanitizeVersion(params.graphVersion);
+  const fields = params.fields ?? FACEBOOK_DEFAULT_FIELDS;
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/subscribed_apps` +
+    `?subscribed_fields=${encodeURIComponent(fields)}`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, { method: "POST", headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
+  } catch (err) {
+    throw new MetaApiError(`Meta subscribe failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number } } | null;
+    throw new MetaApiError(data?.error?.message ?? `Subscribe failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
+}
+
+/** DELETE /{page-id}/subscribed_apps — called on disconnect. */
+export async function unsubscribeFacebookPage(
+  params: { pageId: string; pageAccessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<void> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/subscribed_apps`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, { method: "DELETE", headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
+  } catch (err) {
+    throw new MetaApiError(`Meta unsubscribe failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number } } | null;
+    throw new MetaApiError(data?.error?.message ?? `Unsubscribe failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
+}
+
+export interface SendFacebookTextParams {
+  pageId: string;
+  pageAccessToken: string;
+  graphVersion: string;
+  recipientId: string;
+  text: string;
+}
+
+/** POST /{page-id}/messages — Send API for Page conversations. */
+export async function sendFacebookText(
+  params: SendFacebookTextParams,
+  fetchFn: FetchFn = fetch,
+): Promise<string> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/messages`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${params.pageAccessToken}` },
+      body: JSON.stringify({
+        messaging_type: "RESPONSE",
+        recipient: { id: params.recipientId },
+        message: { text: params.text },
+      }),
+    });
+  } catch (err) {
+    throw new MetaApiError(`Meta request failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  const data = (await res.json().catch(() => null)) as
+    | { message_id?: string; error?: { message?: string; code?: number } }
+    | null;
+  if (!res.ok) {
+    throw new MetaApiError(data?.error?.message ?? `Facebook send failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
+  if (!data?.message_id) throw new MetaApiError("Facebook did not return a message id", 502, data);
+  return String(data.message_id);
+}
+
+/** Best-effort Messenger profile lookup for a PSID (never fatal). */
+export async function fetchFacebookProfile(
+  params: { psid: string; pageAccessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ name?: string; firstName?: string; lastName?: string; profilePicUrl?: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.psid)}` +
+    `?fields=name,first_name,last_name,profile_pic`;
+  try {
+    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
+    if (!res.ok) return {};
+    const data = (await res.json().catch(() => null)) as {
+      name?: string;
+      first_name?: string;
+      last_name?: string;
+      profile_pic?: string;
+    } | null;
+    if (!data) return {};
+    return {
+      name: data.name,
+      firstName: data.first_name,
+      lastName: data.last_name,
+      profilePicUrl: data.profile_pic,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export interface FacebookPostInfo {
+  id: string;
+  message?: string;
+  permalinkUrl?: string;
+  fullPicture?: string;
+  postType?: string;
+}
+
+/** Best-effort Page post metadata for the comments inbox (never fatal). */
+export async function fetchFacebookPostInfo(
+  params: { postId: string; pageAccessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<FacebookPostInfo | null> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.postId)}` +
+    `?fields=id,message,permalink_url,full_picture,type`;
+  try {
+    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      id?: string;
+      message?: string;
+      permalink_url?: string;
+      full_picture?: string;
+      type?: string;
+    } | null;
+    if (!data?.id) return null;
+    return {
+      id: String(data.id),
+      message: data.message,
+      permalinkUrl: data.permalink_url,
+      fullPicture: data.full_picture,
+      postType: data.type,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** POST /{comment-id}/comments — public reply to a Page post comment. */
+export async function replyToFacebookComment(
+  params: { commentId: string; pageAccessToken: string; graphVersion: string; message: string },
+  fetchFn: FetchFn = fetch,
+): Promise<string> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.commentId)}/comments`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${params.pageAccessToken}` },
+      body: JSON.stringify({ message: params.message }),
+    });
+  } catch (err) {
+    throw new MetaApiError(`Meta request failed: ${err instanceof Error ? err.message : "network error"}`, 502);
+  }
+  const data = (await res.json().catch(() => null)) as { id?: string; error?: { message?: string; code?: number } } | null;
+  if (!res.ok) {
+    throw new MetaApiError(data?.error?.message ?? `Facebook comment reply failed (HTTP ${res.status})`, res.status, data, data?.error?.code);
+  }
+  if (!data?.id) throw new MetaApiError("Facebook did not return a comment id", 502, data);
+  return String(data.id);
+}

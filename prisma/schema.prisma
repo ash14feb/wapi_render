@@ -46,6 +46,12 @@ model Tenant {
   instagramMessages  InstagramMessage[]
   instagramComments  InstagramComment[]
   instagramMedia     InstagramMedia[]
+  facebookConnection FacebookConnection?
+  facebookPages      FacebookPage[]
+  facebookConversations FacebookConversation[]
+  facebookMessages   FacebookMessage[]
+  facebookComments   FacebookComment[]
+  facebookPosts      FacebookPost[]
 
   @@map("tenants")
 }
@@ -691,6 +697,145 @@ model InstagramMedia {
   @@unique([tenantId, mediaId])
   @@index([tenantId])
   @@map("instagram_media")
+}
+
+/// Facebook Login for Business token covering every Page shared with the app.
+model FacebookConnection {
+  id                   String    @id @default(cuid())
+  tenantId             String    @unique @map("tenant_id")
+  encryptedAccessToken String    @map("encrypted_access_token") @db.Text
+  tokenExpiresAt       DateTime? @map("token_expires_at")
+  status               String    @default("ACTIVE")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pages  FacebookPage[]
+
+  @@map("facebook_connections")
+}
+
+/// A Facebook Page linked to the tenant. pageId is entry.id in Page webhooks.
+model FacebookPage {
+  id                 String    @id @default(cuid())
+  tenantId           String    @map("tenant_id")
+  connectionId       String    @map("connection_id")
+  pageId             String    @unique @map("page_id")
+  name               String?
+  category           String?
+  link               String?   @db.Text
+  pictureUrl         String?   @map("picture_url") @db.Text
+  encryptedPageToken String    @map("encrypted_page_token") @db.Text
+  status             String    @default("ACTIVE")
+  subscribedAt       DateTime? @map("subscribed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection    FacebookConnection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  conversations FacebookConversation[]
+  comments      FacebookComment[]
+
+  @@index([tenantId])
+  @@map("facebook_pages")
+}
+
+/// Page Messenger thread. psid is the Page-scoped id of the customer.
+model FacebookConversation {
+  id              String    @id @default(cuid())
+  tenantId        String    @map("tenant_id")
+  facebookPageId  String    @map("facebook_page_id")
+  psid            String
+  name            String?
+  firstName       String?   @map("first_name")
+  lastName        String?   @map("last_name")
+  profilePicUrl   String?   @map("profile_pic_url") @db.Text
+  lastMessageText String?   @map("last_message_text") @db.Text
+  lastMessageAt   DateTime? @map("last_message_at")
+  unreadCount     Int       @default(0) @map("unread_count")
+  status          String    @default("OPEN")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page     FacebookPage      @relation(fields: [facebookPageId], references: [id], onDelete: Cascade)
+  messages FacebookMessage[]
+
+  @@unique([facebookPageId, psid])
+  @@index([tenantId, lastMessageAt])
+  @@index([tenantId, status])
+  @@map("facebook_conversations")
+}
+
+model FacebookMessage {
+  id               String    @id @default(cuid())
+  tenantId         String    @map("tenant_id")
+  conversationId   String    @map("conversation_id")
+  /// Meta message id (mid). Unique per tenant for webhook idempotency.
+  fbMessageId      String?   @map("fb_message_id")
+  direction        String
+  messageType      String    @default("TEXT") @map("message_type")
+  textContent      String?   @map("text_content") @db.Text
+  attachmentsJson  String?   @map("attachments_json") @db.Text
+  status           String    @default("DELIVERED")
+  errorMessage     String?   @map("error_message") @db.Text
+  messageTimestamp DateTime? @map("message_timestamp")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation FacebookConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, fbMessageId])
+  @@index([conversationId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("facebook_messages")
+}
+
+/// Page post comment delivered by the `feed` webhook field.
+model FacebookComment {
+  id             String    @id @default(cuid())
+  tenantId       String    @map("tenant_id")
+  facebookPageId String    @map("facebook_page_id")
+  fbCommentId    String    @map("fb_comment_id")
+  postId         String?   @map("post_id")
+  /// Set when the comment is a reply to another comment.
+  parentId       String?   @map("parent_id")
+  fromId         String?   @map("from_id")
+  fromName       String?   @map("from_name")
+  text           String?   @db.Text
+  status         String    @default("ACTIVE")
+  commentedAt    DateTime? @map("commented_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page   FacebookPage @relation(fields: [facebookPageId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, fbCommentId])
+  @@index([tenantId, commentedAt])
+  @@index([tenantId, postId])
+  @@index([facebookPageId, postId])
+  @@map("facebook_comments")
+}
+
+/// Cached Page post metadata so the comments inbox can show the post itself.
+model FacebookPost {
+  id           String   @id @default(cuid())
+  tenantId     String   @map("tenant_id")
+  postId       String   @map("post_id")
+  message      String?  @db.Text
+  permalinkUrl String?  @map("permalink_url") @db.Text
+  fullPicture  String?  @map("full_picture") @db.Text
+  postType     String?  @map("post_type")
+  fetchedAt    DateTime @default(now()) @map("fetched_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, postId])
+  @@index([tenantId])
+  @@map("facebook_posts")
 }
 
 model AiResponseLog {

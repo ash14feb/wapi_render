@@ -35,6 +35,13 @@ export const config = {
       (process.env.INSTAGRAM_REDIRECT_URI || "").trim() ||
       `${resolvedApiUrl}/api/v1/integrations/instagram/callback`,
     instagramGraphVersion: process.env.INSTAGRAM_GRAPH_VERSION ?? "v27.0",
+    /** Login configuration id for the Messenger (Facebook Pages) use case. */
+    facebookConfigId: process.env.FACEBOOK_CONFIG_ID ?? "",
+    facebookRedirectUri:
+      (process.env.FACEBOOK_REDIRECT_URI || "").trim() ||
+      `${resolvedApiUrl}/api/v1/integrations/facebook/callback`,
+    facebookGraphVersion:
+      process.env.FACEBOOK_GRAPH_VERSION ?? process.env.INSTAGRAM_GRAPH_VERSION ?? "v27.0",
   },
   shopify: {
     apiKey: process.env.SHOPIFY_API_KEY ?? "",
