@@ -193,7 +193,7 @@ export const createTemplateSchema = z.object({
 
 export type CreateTemplateInput = z.infer<typeof createTemplateSchema>;
 
-function buildCustomComponents(input: CreateTemplateInput): Array<Record<string, unknown>> {
+export function buildCustomComponents(input: CreateTemplateInput): Array<Record<string, unknown>> {
   const components: Array<Record<string, unknown>> = [];
   const rawFormat = input.headerFormat ?? (input.headerText ? "TEXT" : undefined);
   const headerFormat = rawFormat === "NONE" ? undefined : rawFormat;
@@ -328,6 +328,7 @@ export async function createTemplate(tenantId: string, input: CreateTemplateInpu
       category: input.category,
       status: created.status,
       componentsJson: JSON.stringify(components),
+      draftJson: null,
     },
     create: {
       tenantId,
@@ -337,8 +338,73 @@ export async function createTemplate(tenantId: string, input: CreateTemplateInpu
       category: input.category,
       status: created.status,
       componentsJson: JSON.stringify(components),
+      draftJson: null,
     },
   });
+}
+
+/**
+ * Persists an editable template draft (AI-generated or handcrafted) without
+ * calling Meta. Drafts are keyed by name+language; a submitted/synced template
+ * with the same key blocks the save so its Meta identity is never overwritten.
+ */
+export async function createTemplateDraft(tenantId: string, input: CreateTemplateInput) {
+  const existing = await prisma.messageTemplate.findUnique({
+    where: { tenantId_name_language: { tenantId, name: input.name, language: input.language } },
+    select: { id: true, metaTemplateId: true, status: true },
+  });
+  if (existing && (existing.metaTemplateId || existing.status !== "DRAFT")) {
+    throw new WhatsappServiceError(
+      "TEMPLATE_NAME_IN_USE",
+      `A ${existing.status.toLowerCase()} template named "${input.name}" already exists for ${input.language}. Pick a different name.`,
+      409,
+    );
+  }
+
+  const components = buildCustomComponents(input);
+  return prisma.messageTemplate.upsert({
+    where: { tenantId_name_language: { tenantId, name: input.name, language: input.language } },
+    update: {
+      category: input.category,
+      status: "DRAFT",
+      componentsJson: JSON.stringify(components),
+      draftJson: JSON.stringify(input),
+    },
+    create: {
+      tenantId,
+      name: input.name,
+      language: input.language,
+      category: input.category,
+      status: "DRAFT",
+      componentsJson: JSON.stringify(components),
+      draftJson: JSON.stringify(input),
+    },
+  });
+}
+
+/** Submits a saved draft to Meta for review (human-triggered, never automatic). */
+export async function submitTemplate(tenantId: string, id: string) {
+  const row = await prisma.messageTemplate.findFirst({ where: { id, tenantId } });
+  if (!row) {
+    throw new WhatsappServiceError("TEMPLATE_NOT_FOUND", "Template draft not found", 404);
+  }
+  if (row.status !== "DRAFT" || row.metaTemplateId) {
+    throw new WhatsappServiceError("TEMPLATE_ALREADY_SUBMITTED", "This template has already been submitted", 409);
+  }
+  if (!row.draftJson) {
+    throw new WhatsappServiceError("TEMPLATE_DRAFT_EMPTY", "This template has no saved draft content to submit", 409);
+  }
+  let rawDraft: unknown;
+  try {
+    rawDraft = JSON.parse(row.draftJson);
+  } catch {
+    throw new WhatsappServiceError("TEMPLATE_DRAFT_INVALID", "The saved draft is corrupted; edit and re-save it", 400);
+  }
+  const parsed = createTemplateSchema.safeParse(rawDraft);
+  if (!parsed.success) {
+    throw new WhatsappServiceError("TEMPLATE_DRAFT_INVALID", "The saved draft is no longer valid; edit and re-save it", 400, parsed.error.flatten());
+  }
+  return createTemplate(tenantId, parsed.data);
 }
 
 export function listTemplates(tenantId: string) {

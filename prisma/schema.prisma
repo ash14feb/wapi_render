@@ -54,6 +54,9 @@ model Tenant {
   facebookPosts      FacebookPost[]
   storeInvites       StoreInvite[]
   inviteContacts     InviteContact[]
+  reviewInvites      ReviewInvite[]
+  reviewFeedback     ReviewFeedback[]
+  apiUsageLogs       ApiUsageLog[]
 
   @@map("tenants")
 }
@@ -97,6 +100,7 @@ model ApiKey {
 
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   createdBy User?  @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  usageLogs ApiUsageLog[]
 
   @@index([tenantId])
   @@index([createdByUserId])
@@ -211,6 +215,7 @@ model MessageTemplate {
   category      String?
   status        String   @default("DRAFT")
   componentsJson String? @map("components_json") @db.Text
+  draftJson     String?  @map("draft_json") @db.Text
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
@@ -589,6 +594,7 @@ model InstagramAccount {
   profilePicUrl String?   @map("profile_pic_url") @db.Text
   status        String    @default("ACTIVE")
   subscribedAt  DateTime? @map("subscribed_at")
+  lastCommentsSeenAt DateTime? @map("last_comments_seen_at")
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
@@ -734,6 +740,7 @@ model FacebookPage {
   encryptedPageToken String    @map("encrypted_page_token") @db.Text
   status             String    @default("ACTIVE")
   subscribedAt       DateTime? @map("subscribed_at")
+  lastCommentsSeenAt DateTime? @map("last_comments_seen_at")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
@@ -909,4 +916,66 @@ model InviteContact {
   @@index([tenantId, createdAt])
   @@index([storeInviteId, createdAt])
   @@map("invite_contacts")
+}
+
+/// Review QR: public rating page that routes happy customers to Google and
+/// stores low ratings (1-3) as private feedback.
+model ReviewInvite {
+  id              String   @id @default(cuid())
+  tenantId        String   @map("tenant_id")
+  name            String
+  slug            String   @unique
+  googleReviewUrl String   @map("google_review_url") @db.Text
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  feedback ReviewFeedback[]
+
+  @@index([tenantId, createdAt])
+  @@map("review_invites")
+}
+
+model ReviewFeedback {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  reviewInviteId String   @map("review_invite_id")
+  rating         Int
+  name           String?  @db.VarChar(120)
+  phoneNumber    String?  @map("phone_number") @db.VarChar(24)
+  comment        String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invite ReviewInvite @relation(fields: [reviewInviteId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([reviewInviteId, createdAt])
+  @@map("review_feedback")
+}
+
+/// Metadata-only audit of public-API calls (no message bodies).
+model ApiUsageLog {
+  id              String   @id @default(cuid())
+  tenantId        String   @map("tenant_id")
+  apiKeyId        String?  @map("api_key_id")
+  keyName         String   @map("key_name")
+  keyPrefix       String   @map("key_prefix") @db.VarChar(64)
+  method          String   @db.VarChar(10)
+  path            String   @db.VarChar(191)
+  statusCode      Int      @map("status_code")
+  durationMs      Int      @map("duration_ms")
+  ip              String?  @db.VarChar(64)
+  userAgent       String?  @map("user_agent") @db.VarChar(512)
+  recipientMasked String?  @map("recipient_masked") @db.VarChar(32)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apiKey ApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([apiKeyId, createdAt])
+  @@index([tenantId, statusCode])
+  @@map("api_usage_logs")
 }

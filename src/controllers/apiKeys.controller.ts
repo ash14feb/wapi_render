@@ -6,6 +6,7 @@ import {
   revokeApiKey,
   rotateApiKey,
 } from "../services/api-keys/api-key.service";
+import { listApiUsage } from "../services/api-keys/api-usage.service";
 import { createApiKeySchema } from "../validators/apiKeys.validator";
 import { sendError, sendSuccess } from "../utils/response";
 
@@ -40,6 +41,27 @@ export async function listApiKeysHandler(req: Request, res: Response): Promise<v
     sendSuccess(res, { items: await listApiKeys(req.auth.tenantId) });
   } catch {
     sendError(res, "API_KEYS_FAILED", "Unable to list API keys", 500);
+  }
+}
+
+/** GET /api/v1/api-keys/usage — metadata-only log of public API calls. */
+export async function listApiUsageHandler(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const rawLimit = Number(req.query.limit);
+  const rawStatus = Number(req.query.status);
+  try {
+    const page = await listApiUsage(req.auth.tenantId, {
+      limit: Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined,
+      cursor: typeof req.query.cursor === "string" && req.query.cursor ? req.query.cursor : undefined,
+      keyId: typeof req.query.keyId === "string" && req.query.keyId ? req.query.keyId : undefined,
+      status: Number.isFinite(rawStatus) && rawStatus > 0 ? rawStatus : undefined,
+    });
+    sendSuccess(res, page);
+  } catch {
+    sendError(res, "API_USAGE_FAILED", "Unable to load API usage", 500);
   }
 }
 

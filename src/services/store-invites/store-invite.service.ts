@@ -42,21 +42,21 @@ export interface InviteContactView {
   invite: { id: string; name: string };
 }
 
-function slugify(value: string): string {
+export function slugify(value: string, fallback = "store"): string {
   const base = value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
   const suffix = Math.random().toString(36).slice(2, 8);
-  return `${base || "store"}-${suffix}`;
+  return `${base || fallback}-${suffix}`;
 }
 
 export function storeInvitePublicUrl(slug: string): string {
   return `${primaryFrontendUrl()}/store-invite/${slug}`;
 }
 
-async function qrFor(url: string): Promise<string> {
+export async function qrFor(url: string): Promise<string> {
   return QRCode.toDataURL(url, {
     width: 480,
     margin: 1,

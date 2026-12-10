@@ -6,11 +6,59 @@ interface UnreadCounts {
   whatsapp: number;
   instagram: number;
   facebook: number;
+  instagramComments: number;
+  facebookComments: number;
   total: number;
 }
 
-async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
-  const [whatsapp, instagram, facebook] = await Promise.all([
+async function commentUnreadCounts(tenantId: string): Promise<{ instagram: number; facebook: number }> {
+  const [igAccounts, fbPages] = await Promise.all([
+    prisma.instagramAccount.findMany({
+      where: { tenantId, lastCommentsSeenAt: { not: null } },
+      select: { id: true, lastCommentsSeenAt: true },
+    }),
+    prisma.facebookPage.findMany({
+      where: { tenantId, lastCommentsSeenAt: { not: null } },
+      select: { id: true, lastCommentsSeenAt: true },
+    }),
+  ]);
+  const [igCounts, fbCounts] = await Promise.all([
+    Promise.all(
+      igAccounts.map((account) =>
+        prisma.instagramComment.count({
+          where: {
+            tenantId,
+            instagramAccountId: account.id,
+            status: "ACTIVE",
+            OR: [
+              { commentedAt: { gt: account.lastCommentsSeenAt! } },
+              { commentedAt: null, createdAt: { gt: account.lastCommentsSeenAt! } },
+            ],
+          },
+        }),
+      ),
+    ),
+    Promise.all(
+      fbPages.map((page) =>
+        prisma.facebookComment.count({
+          where: {
+            tenantId,
+            facebookPageId: page.id,
+            status: "ACTIVE",
+            OR: [
+              { commentedAt: { gt: page.lastCommentsSeenAt! } },
+              { commentedAt: null, createdAt: { gt: page.lastCommentsSeenAt! } },
+            ],
+          },
+        }),
+      ),
+    ),
+  ]);
+  return { instagram: igCounts.reduce((sum, n) => sum + n, 0), facebook: fbCounts.reduce((sum, n) => sum + n, 0) };
+}
+
+export async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
+  const [whatsapp, instagram, facebook, comments] = await Promise.all([
     prisma.message.count({
       where: { tenantId, direction: "INBOUND", status: "RECEIVED" },
     }),
@@ -22,10 +70,44 @@ async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
       where: { tenantId },
       _sum: { unreadCount: true },
     }),
+    commentUnreadCounts(tenantId),
   ]);
   const ig = instagram._sum.unreadCount ?? 0;
   const fb = facebook._sum.unreadCount ?? 0;
-  return { whatsapp, instagram: ig, facebook: fb, total: whatsapp + ig + fb };
+  return {
+    whatsapp,
+    instagram: ig,
+    facebook: fb,
+    instagramComments: comments.instagram,
+    facebookComments: comments.facebook,
+    total: whatsapp + ig + fb,
+  };
+}
+
+/** POST /api/v1/dashboard/comments/seen — clear comment badges for one platform. */
+export async function dashboardCommentsSeenHandler(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const platform = (req.body as { platform?: string } | undefined)?.platform;
+  if (platform !== "instagram" && platform !== "facebook") {
+    sendError(res, "INVALID_PLATFORM", "platform must be 'instagram' or 'facebook'", 400);
+    return;
+  }
+  const now = new Date();
+  if (platform === "instagram") {
+    await prisma.instagramAccount.updateMany({
+      where: { tenantId: req.auth.tenantId },
+      data: { lastCommentsSeenAt: now },
+    });
+  } else {
+    await prisma.facebookPage.updateMany({
+      where: { tenantId: req.auth.tenantId },
+      data: { lastCommentsSeenAt: now },
+    });
+  }
+  sendSuccess(res, await unreadCounts(req.auth.tenantId));
 }
 
 /** GET /api/v1/dashboard/unread — lightweight badge counts for the sidebar/tabs. */
@@ -59,6 +141,8 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     facebookMessages,
     facebookComments,
     googleReviews,
+    inviteContactsTotal,
+    inviteContactsToday,
     unread,
   ] = await Promise.all([
     prisma.message.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
@@ -84,6 +168,8 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     prisma.facebookMessage.count({ where: { tenantId } }),
     prisma.facebookComment.count({ where: { tenantId } }),
     prisma.googleReview.count({ where: { tenantId } }),
+    prisma.inviteContact.count({ where: { tenantId } }),
+    prisma.inviteContact.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     unreadCounts(tenantId),
   ]);
 
@@ -101,6 +187,7 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
       facebook: { messages: facebookMessages, comments: facebookComments },
       googleReviews,
     },
+    inviteContacts: { total: inviteContactsTotal, today: inviteContactsToday },
     unread,
   });
 }

@@ -116,3 +116,37 @@ export type UpdateKnowledgeEntryInput = z.infer<typeof updateKnowledgeEntrySchem
 export type OfferInput = z.infer<typeof offerSchema>;
 export type UpdateOfferInput = z.infer<typeof updateOfferSchema>;
 export type AiConversationStateInput = z.infer<typeof aiConversationStateSchema>;
+
+/** Shape returned by the AI template designer (never auto-submitted). */
+export const aiTemplateDraftSchema = z.object({
+  name: z.string().trim().min(1).max(512),
+  language: z.string().trim().min(2).max(10),
+  category: z.enum(["UTILITY", "MARKETING", "AUTHENTICATION"]).default("MARKETING"),
+  headerText: z.string().max(60).optional().default(""),
+  bodyText: z.string().min(1).max(1024),
+  footerText: z.string().max(60).optional().default(""),
+  examples: z.array(z.string().max(1024)).max(20).default([]),
+  buttons: z
+    .array(
+      z.object({
+        type: z.enum(["QUICK_REPLY", "URL"]),
+        text: z.string().min(1).max(25),
+        url: z.string().max(2000).optional(),
+        example: z.string().max(2000).optional(),
+      }),
+    )
+    .max(3)
+    .default([]),
+});
+
+export type AiTemplateDraft = z.infer<typeof aiTemplateDraftSchema>;
+
+export const aiTemplateGenerateSchema = z.object({
+  eventLabel: z.string().trim().min(1).max(160),
+  eventDate: z.string().trim().max(40).optional(),
+  description: z.string().trim().min(10).max(4000),
+  language: z.string().trim().min(2).max(10).default("en"),
+  tone: z.string().trim().max(60).default("friendly"),
+});
+
+export type AiTemplateGenerateInput = z.infer<typeof aiTemplateGenerateSchema>;

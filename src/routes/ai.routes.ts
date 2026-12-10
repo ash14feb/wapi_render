@@ -4,6 +4,7 @@ import {
   createOfferHandler,
   deleteKnowledgeHandler,
   deleteOfferHandler,
+  generateTemplateHandler,
   getAiSettingsHandler,
   getAiStatsHandler,
   getConversationAiStateHandler,
@@ -32,6 +33,7 @@ aiRouter.get("/ai/settings", authenticate, getAiSettingsHandler);
 aiRouter.put("/ai/settings", authenticate, adminOnly, updateAiSettingsHandler);
 aiRouter.post("/ai/test", authenticate, adminOnly, testAiProviderHandler);
 aiRouter.post("/ai/playground", authenticate, adminOnly, runPlaygroundHandler);
+aiRouter.post("/ai/templates/generate", authenticate, adminOnly, generateTemplateHandler);
 aiRouter.get("/ai/stats", authenticate, getAiStatsHandler);
 aiRouter.get("/ai/logs", authenticate, listAiLogsHandler);
 

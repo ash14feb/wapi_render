@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { apiKeyAuth, requireScope } from "../middleware/apiKeyAuth";
+import { apiUsageLog } from "../middleware/apiUsageLog";
 import { publicApiRateLimiter } from "../middleware/publicRateLimit";
 import {
   publicAnalyticsSummaryHandler,
@@ -23,7 +24,7 @@ import {
  */
 export const publicRouter = Router();
 
-publicRouter.use(apiKeyAuth, publicApiRateLimiter);
+publicRouter.use(apiKeyAuth, apiUsageLog, publicApiRateLimiter);
 
 publicRouter.get("/me", publicMeHandler);
 

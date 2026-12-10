@@ -60,6 +60,7 @@ export interface ApiKeyPrincipal {
   keyId: string;
   tenantId: string;
   keyName: string;
+  keyPrefix: string;
   environment: ApiKeyEnvironment;
   scopes: ApiKeyScope[];
 }
@@ -219,7 +220,7 @@ export async function verifyApiKey(raw: string): Promise<ApiKeyPrincipal | null>
   const keyPrefix = match[1];
   const record = await prisma.apiKey.findUnique({
     where: { keyPrefix },
-    select: { id: true, tenantId: true, name: true, keyHash: true, scopes: true, environment: true, expiresAt: true, revokedAt: true, lastUsedAt: true },
+    select: { id: true, tenantId: true, name: true, keyPrefix: true, keyHash: true, scopes: true, environment: true, expiresAt: true, revokedAt: true, lastUsedAt: true },
   });
   if (!record || record.revokedAt) return null;
   if (record.expiresAt && record.expiresAt.getTime() <= Date.now()) return null;
@@ -239,6 +240,7 @@ export async function verifyApiKey(raw: string): Promise<ApiKeyPrincipal | null>
     keyId: record.id,
     tenantId: record.tenantId,
     keyName: record.name,
+    keyPrefix: record.keyPrefix,
     environment: record.environment === "test" ? "test" : "live",
     scopes: parseScopes(record.scopes),
   };

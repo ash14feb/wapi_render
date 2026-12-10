@@ -20,9 +20,11 @@ import {
   testAiProvider,
   updateAiSettings,
 } from "../services/ai/aiSettings.service";
+import { generateTemplateDraft } from "../services/ai/templateDesigner.service";
 import {
   aiConversationStateSchema,
   aiPlaygroundSchema,
+  aiTemplateGenerateSchema,
   aiTestSchema,
   knowledgeEntrySchema,
   offerSchema,
@@ -68,6 +70,24 @@ export async function updateAiSettingsHandler(req: Request, res: Response): Prom
   }
   try {
     sendSuccess(res, await updateAiSettings(req.auth.tenantId, req.auth.userId, parsed.data));
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+/** POST /api/v1/ai/templates/generate — draft only; the UI saves and submits it. */
+export async function generateTemplateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = aiTemplateGenerateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "Invalid request body", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    sendSuccess(res, await generateTemplateDraft(req.auth.tenantId, parsed.data));
   } catch (err) {
     handleError(res, err);
   }

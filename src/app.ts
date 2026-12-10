@@ -21,6 +21,7 @@ import { flowsRouter } from "./routes/flows.routes";
 import { aiRouter } from "./routes/ai.routes";
 import { apiKeysRouter } from "./routes/apiKeys.routes";
 import { storeInviteRouter } from "./routes/storeInvite.routes";
+import { reviewRouter } from "./routes/review.routes";
 import { publicRouter } from "./routes/public.routes";
 import { publicDocsRouter } from "./routes/publicDocs.routes";
 import { internalRouter } from "./routes/internal.routes";
@@ -29,6 +30,9 @@ import { errorHandler } from "./middleware/errorHandler";
 export function createApp(): express.Express {
   const app = express();
 
+  // Behind Vercel/most reverse proxies req.ip is the socket address unless
+  // Express is told to trust the single forwarding hop.
+  app.set("trust proxy", 1);
   app.use(helmet());
   const allowedOrigins = config.frontendUrl
     .split(",")
@@ -86,6 +90,7 @@ export function createApp(): express.Express {
   app.use("/api/v1", aiRouter);
   app.use("/api/v1", apiKeysRouter);
   app.use("/api/v1", storeInviteRouter);
+  app.use("/api/v1", reviewRouter);
 
   // Public tenant API — API-key auth only, isolated from /api/v1.
   app.use("/api/public", publicDocsRouter);

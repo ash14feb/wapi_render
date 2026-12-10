@@ -6,7 +6,7 @@ import { sendTemplate, WhatsappServiceError } from "../services/whatsapp/whatsap
 import { listTemplates, syncTemplates } from "../services/whatsapp/templates.service";
 import { completeOnboarding, onboardingConfig } from "../services/whatsapp/onboarding.service";
 import { completeOnboardingSchema } from "../validators/onboarding.validator";
-import { createTemplate, createTemplateSchema } from "../services/whatsapp/templates.service";
+import { createTemplate, createTemplateDraft, createTemplateSchema, submitTemplate } from "../services/whatsapp/templates.service";
 import { sendError, sendSuccess } from "../utils/response";
 
 export async function sendTemplateHandler(req: Request, res: Response): Promise<void> {
@@ -141,5 +141,43 @@ export async function createTemplateHandler(req: Request, res: Response): Promis
   } catch (err) {
     if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status, err.details);
     else sendError(res, "TEMPLATE_CREATE_FAILED", "Unable to create template", 502);
+  }
+}
+
+/** POST /api/v1/whatsapp/templates/drafts — persist an editable draft; never calls Meta. */
+export async function createTemplateDraftHandler(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = createTemplateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => ({
+      field: i.path.join(".") || "body",
+      message: i.message,
+    }));
+    const message = issues[0] ? `${issues[0].field}: ${issues[0].message}` : "Invalid request body";
+    sendError(res, "VALIDATION_ERROR", message, 400, { issues });
+    return;
+  }
+  try {
+    sendSuccess(res, await createTemplateDraft(req.auth.tenantId, parsed.data), 201);
+  } catch (err) {
+    if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status, err.details);
+    else sendError(res, "TEMPLATE_DRAFT_SAVE_FAILED", "Unable to save the template draft", 502);
+  }
+}
+
+/** POST /api/v1/whatsapp/templates/:id/submit — submits a saved draft to Meta for review. */
+export async function submitTemplateHandler(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  try {
+    sendSuccess(res, await submitTemplate(req.auth.tenantId, req.params.id), 201);
+  } catch (err) {
+    if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status, err.details);
+    else sendError(res, "TEMPLATE_SUBMIT_FAILED", "Unable to submit the template", 502);
   }
 }

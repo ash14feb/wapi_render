@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createApiKeyHandler,
   listApiKeysHandler,
+  listApiUsageHandler,
   revokeApiKeyHandler,
   rotateApiKeyHandler,
 } from "../controllers/apiKeys.controller";
@@ -12,6 +13,12 @@ import { requireRole } from "../middleware/requireRole";
 export const apiKeysRouter = Router();
 
 apiKeysRouter.get("/api-keys", authenticate, requireRole("OWNER", "ADMIN"), listApiKeysHandler);
+apiKeysRouter.get(
+  "/api-keys/usage",
+  authenticate,
+  requireRole("OWNER", "ADMIN"),
+  listApiUsageHandler,
+);
 apiKeysRouter.post("/api-keys", authenticate, requireRole("OWNER", "ADMIN"), createApiKeyHandler);
 apiKeysRouter.post(
   "/api-keys/:id/rotate",
