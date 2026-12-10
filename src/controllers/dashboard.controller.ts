@@ -2,6 +2,41 @@ import type { Request, Response } from "express";
 import { prisma } from "../config/prisma";
 import { sendError, sendSuccess } from "../utils/response";
 
+interface UnreadCounts {
+  whatsapp: number;
+  instagram: number;
+  facebook: number;
+  total: number;
+}
+
+async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
+  const [whatsapp, instagram, facebook] = await Promise.all([
+    prisma.message.count({
+      where: { tenantId, direction: "INBOUND", status: "RECEIVED" },
+    }),
+    prisma.instagramConversation.aggregate({
+      where: { tenantId },
+      _sum: { unreadCount: true },
+    }),
+    prisma.facebookConversation.aggregate({
+      where: { tenantId },
+      _sum: { unreadCount: true },
+    }),
+  ]);
+  const ig = instagram._sum.unreadCount ?? 0;
+  const fb = facebook._sum.unreadCount ?? 0;
+  return { whatsapp, instagram: ig, facebook: fb, total: whatsapp + ig + fb };
+}
+
+/** GET /api/v1/dashboard/unread — lightweight badge counts for the sidebar/tabs. */
+export async function dashboardUnreadHandler(req: Request, res: Response): Promise<void> {
+  if (!req.auth) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  sendSuccess(res, await unreadCounts(req.auth.tenantId));
+}
+
 /** GET /api/v1/dashboard/summary — tenant-scoped aggregates (no per-record scan). */
 export async function dashboardSummaryHandler(req: Request, res: Response): Promise<void> {
   if (!req.auth) {
@@ -24,6 +59,7 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     facebookMessages,
     facebookComments,
     googleReviews,
+    unread,
   ] = await Promise.all([
     prisma.message.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     prisma.message.count({ where: { tenantId, status: "DELIVERED", createdAt: { gte: startOfDay } } }),
@@ -48,6 +84,7 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     prisma.facebookMessage.count({ where: { tenantId } }),
     prisma.facebookComment.count({ where: { tenantId } }),
     prisma.googleReview.count({ where: { tenantId } }),
+    unreadCounts(tenantId),
   ]);
 
   sendSuccess(res, {
@@ -64,5 +101,6 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
       facebook: { messages: facebookMessages, comments: facebookComments },
       googleReviews,
     },
+    unread,
   });
 }
