@@ -6,6 +6,7 @@ import {
   FACEBOOK_MESSAGING_FIELDS,
   buildFacebookLoginUrl,
   exchangeSignupCode,
+  fetchFacebookCommentInfo,
   fetchFacebookPostInfo,
   fetchFacebookProfile,
   listAssignedFacebookPages,
@@ -52,6 +53,52 @@ function decryptConnectionToken(encrypted: string): string {
       500,
     );
   }
+}
+
+const PROFILE_RETRY_MS = 10 * 60 * 1000;
+const profileLookupRetryAt = new Map<string, number>();
+
+function profileLookupAllowed(key: string): boolean {
+  const now = Date.now();
+  if ((profileLookupRetryAt.get(key) ?? 0) > now) return false;
+  profileLookupRetryAt.set(key, now + PROFILE_RETRY_MS);
+  if (profileLookupRetryAt.size > 5000) {
+    for (const [k, until] of profileLookupRetryAt) {
+      if (until <= now) profileLookupRetryAt.delete(k);
+    }
+  }
+  return true;
+}
+
+interface ProfileTarget {
+  id: string;
+  psid: string;
+  name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  profilePicUrl: string | null;
+}
+
+/** Best-effort name/photo lookup; Meta only returns these with Business Asset User Profile Access. */
+async function enrichConversationProfile(conversation: ProfileTarget, pageToken: string): Promise<void> {
+  if (!profileLookupAllowed(`fb:${conversation.psid}`)) return;
+  const profile = await fetchFacebookProfile({
+    psid: conversation.psid,
+    pageAccessToken: pageToken,
+    graphVersion: config.meta.facebookGraphVersion,
+  });
+  if (!profile.name && !profile.firstName && !profile.lastName && !profile.profilePicUrl) return;
+  await prisma.facebookConversation
+    .update({
+      where: { id: conversation.id },
+      data: {
+        name: profile.name ?? conversation.name,
+        firstName: profile.firstName ?? conversation.firstName,
+        lastName: profile.lastName ?? conversation.lastName,
+        profilePicUrl: profile.profilePicUrl ?? conversation.profilePicUrl,
+      },
+    })
+    .catch(() => undefined);
 }
 
 /** Subscribe with messaging + feed; fall back to messaging-only if the app lacks pages_manage_engagement. */
@@ -278,7 +325,11 @@ function toConversationView(row: {
     lastMessageAt: row.lastMessageAt,
     unreadCount: row.unreadCount,
     status: row.status,
-    page: row.page,
+    page: {
+      pageId: row.page.pageId,
+      name: row.page.name,
+      pictureUrl: row.page.pictureUrl,
+    },
   };
 }
 
@@ -294,9 +345,22 @@ export async function listConversations(
     orderBy: [{ lastMessageAt: "desc" }, { createdAt: "desc" }],
     take: 200,
     include: {
-      page: { select: { pageId: true, name: true, pictureUrl: true } },
+      page: { select: { pageId: true, name: true, pictureUrl: true, encryptedPageToken: true } },
     },
   });
+
+  // Older threads were stored before profile access was granted; retry a few
+  // nameless ones per poll so names land without waiting for a new message.
+  for (const row of rows.filter((r) => !r.name && !r.firstName).slice(0, 3)) {
+    let pageToken: string;
+    try {
+      pageToken = decryptToken(row.page.encryptedPageToken);
+    } catch {
+      continue;
+    }
+    void enrichConversationProfile(row, pageToken).catch(() => undefined);
+  }
+
   return rows.map(toConversationView);
 }
 
@@ -427,6 +491,9 @@ interface FacebookPostRow {
 /** Failed lookups are retried after this window instead of on every poll. */
 const POST_RETRY_MS = 6 * 60 * 60 * 1000;
 const POST_BACKFILL_LIMIT = 8;
+const COMMENT_TEXT_RETRY_MS = 6 * 60 * 60 * 1000;
+const COMMENT_TEXT_BACKFILL_LIMIT = 8;
+const commentTextRetryAt = new Map<string, number>();
 
 function postHasData(row: Pick<FacebookPostRow, "message" | "permalinkUrl" | "fullPicture">): boolean {
   return Boolean(row.message || row.permalinkUrl || row.fullPicture);
@@ -552,6 +619,44 @@ export async function listComments(
     const prefix = postId.split("_")[0];
     return tokens.get(prefix) ?? fallbackToken;
   };
+
+  // Comments stored before pages_read_user_content was granted have no text; backfill a few per poll.
+  const now = Date.now();
+  const textless = rows
+    .filter((row) => {
+      if (row.text) return false;
+      if ((commentTextRetryAt.get(row.fbCommentId) ?? 0) > now) return false;
+      commentTextRetryAt.set(row.fbCommentId, now + COMMENT_TEXT_RETRY_MS);
+      return true;
+    })
+    .slice(0, COMMENT_TEXT_BACKFILL_LIMIT);
+  if (commentTextRetryAt.size > 5000) {
+    for (const [k, until] of commentTextRetryAt) {
+      if (until <= now) commentTextRetryAt.delete(k);
+    }
+  }
+  if (textless.length > 0) {
+    await Promise.allSettled(
+      textless.map(async (row) => {
+        const token = tokens.get(row.page.pageId);
+        if (!token) return;
+        const info = await fetchFacebookCommentInfo({
+          commentId: row.fbCommentId,
+          pageAccessToken: token,
+          graphVersion: config.meta.facebookGraphVersion,
+        });
+        if (!info?.message || !info.message.trim()) return;
+        const data = {
+          text: info.message.slice(0, 2000),
+          fromId: row.fromId ?? info.fromId ?? null,
+          fromName: row.fromName ?? info.fromName ?? null,
+          parentId: row.parentId ?? info.parentId ?? null,
+        };
+        await prisma.facebookComment.update({ where: { id: row.id }, data }).catch(() => undefined);
+        Object.assign(row, data);
+      }),
+    );
+  }
 
   const posts = await postsForComments(
     tenantId,
@@ -842,26 +947,10 @@ async function handleMessagingEvent(
       .catch(() => undefined);
   }
 
-  // Best-effort customer profile (name/photo) for new threads.
+  // Best-effort customer profile; nameless threads are retried on later inbound
+  // messages (cooldown-limited) in case profile access was granted since.
   if (created && direction === "INBOUND" && !conversation.name && pageToken) {
-    const profile = await fetchFacebookProfile({
-      psid: counterpartId,
-      pageAccessToken: pageToken,
-      graphVersion: config.meta.facebookGraphVersion,
-    });
-    if (profile.name || profile.firstName) {
-      await prisma.facebookConversation
-        .update({
-          where: { id: conversation.id },
-          data: {
-            name: profile.name ?? conversation.name,
-            firstName: profile.firstName ?? conversation.firstName,
-            lastName: profile.lastName ?? conversation.lastName,
-            profilePicUrl: profile.profilePicUrl ?? conversation.profilePicUrl,
-          },
-        })
-        .catch(() => undefined);
-    }
+    await enrichConversationProfile(conversation, pageToken).catch(() => undefined);
   }
 
   await prisma.webhookEvent
@@ -909,13 +998,34 @@ async function handleFeedChange(
     });
   } else {
     const from = (value.from ?? {}) as Record<string, any>;
+    let text = typeof value.message === "string" && value.message.trim() ? value.message : null;
+    let fromId = from.id ? String(from.id) : null;
+    let fromName = from.name ? String(from.name) : null;
+    let parentId = value.parent_id ? String(value.parent_id) : null;
+
+    // Meta withholds user-generated content from the webhook when the app lacks
+    // pages_read_user_content; read the comment from Graph to fill it in.
+    if (!text && pageToken) {
+      const info = await fetchFacebookCommentInfo({
+        commentId: fbCommentId,
+        pageAccessToken: pageToken,
+        graphVersion: config.meta.facebookGraphVersion,
+      });
+      if (info) {
+        text = info.message?.trim() ? info.message : text;
+        fromId = fromId ?? info.fromId ?? null;
+        fromName = fromName ?? info.fromName ?? null;
+        parentId = parentId ?? info.parentId ?? null;
+      }
+    }
+
     const data = {
       facebookPageId: page.id,
       postId: value.post_id ? String(value.post_id) : null,
-      parentId: value.parent_id ? String(value.parent_id) : null,
-      fromId: from.id ? String(from.id) : null,
-      fromName: from.name ? String(from.name) : null,
-      text: typeof value.message === "string" ? value.message.slice(0, 2000) : null,
+      parentId,
+      fromId,
+      fromName,
+      text: text ? text.slice(0, 2000) : null,
       status: "ACTIVE",
       commentedAt: toDate(value.created_time) ?? toDate(entry?.time),
     };

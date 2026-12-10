@@ -1225,28 +1225,38 @@ export async function fetchFacebookProfile(
   fetchFn: FetchFn = fetch,
 ): Promise<{ name?: string; firstName?: string; lastName?: string; profilePicUrl?: string }> {
   const version = sanitizeVersion(params.graphVersion);
-  const url =
-    `https://graph.facebook.com/${version}/${encodeURIComponent(params.psid)}` +
-    `?fields=name,first_name,last_name,profile_pic`;
-  try {
-    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
-    if (!res.ok) return {};
-    const data = (await res.json().catch(() => null)) as {
-      name?: string;
-      first_name?: string;
-      last_name?: string;
-      profile_pic?: string;
-    } | null;
-    if (!data) return {};
-    return {
-      name: data.name,
-      firstName: data.first_name,
-      lastName: data.last_name,
-      profilePicUrl: data.profile_pic,
-    };
-  } catch {
-    return {};
+  const base = `https://graph.facebook.com/${version}/${encodeURIComponent(params.psid)}`;
+  // Meta gates profile fields behind Business Asset User Profile Access; some
+  // apps get `name` only while the legacy name parts return an error, so try
+  // progressively narrower field sets instead of failing the whole lookup.
+  const attempts = ["name,first_name,last_name,profile_pic", "name", "first_name,last_name"];
+  for (const fields of attempts) {
+    try {
+      const res = await fetchFn(`${base}?fields=${fields}`, {
+        headers: { Authorization: `Bearer ${params.pageAccessToken}` },
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as {
+        name?: string;
+        first_name?: string;
+        last_name?: string;
+        profile_pic?: string;
+        error?: unknown;
+      } | null;
+      if (!data || data.error) continue;
+      if (data.name || data.first_name || data.last_name || data.profile_pic) {
+        return {
+          name: data.name,
+          firstName: data.first_name,
+          lastName: data.last_name,
+          profilePicUrl: data.profile_pic,
+        };
+      }
+    } catch {
+      // try the next field set
+    }
   }
+  return {};
 }
 
 export interface FacebookPostInfo {
@@ -1255,6 +1265,52 @@ export interface FacebookPostInfo {
   permalinkUrl?: string;
   fullPicture?: string;
   postType?: string;
+}
+
+export interface FacebookCommentInfo {
+  id: string;
+  message?: string;
+  fromId?: string;
+  fromName?: string;
+  parentId?: string;
+  permalinkUrl?: string;
+}
+
+/**
+ * GET /{comment-id} — used when the `feed` webhook payload omits user-generated
+ * content (comment text) or the fetch needs a backfill for an older entry.
+ */
+export async function fetchFacebookCommentInfo(
+  params: { commentId: string; pageAccessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<FacebookCommentInfo | null> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.commentId)}` +
+    `?fields=id,message,from{id,name},created_time,permalink_url,parent{id}`;
+  try {
+    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.pageAccessToken}` } });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      id?: string;
+      message?: string;
+      from?: { id?: string; name?: string };
+      permalink_url?: string;
+      parent?: { id?: string };
+      error?: unknown;
+    } | null;
+    if (!data || data.error) return null;
+    return {
+      id: String(data.id ?? params.commentId),
+      message: typeof data.message === "string" ? data.message : undefined,
+      fromId: data.from?.id ? String(data.from.id) : undefined,
+      fromName: data.from?.name,
+      parentId: data.parent?.id ? String(data.parent.id) : undefined,
+      permalinkUrl: data.permalink_url,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Best-effort Page post metadata for the comments inbox (never fatal). */
