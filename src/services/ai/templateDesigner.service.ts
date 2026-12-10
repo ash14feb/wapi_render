@@ -31,6 +31,15 @@ function extractJsonObject(value: string): string | null {
   return value.slice(start, end + 1);
 }
 
+/** Slice to max chars without leaving a half-written {{variable}} at the cut point. */
+function clampText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let cut = text.slice(0, max);
+  const open = cut.lastIndexOf("{{");
+  if (open !== -1 && cut.indexOf("}}", open) === -1) cut = cut.slice(0, open);
+  return cut.trimEnd();
+}
+
 function toTemplateName(raw: unknown): string {
   const text = typeof raw === "string" ? raw : "";
   let name = text
@@ -122,7 +131,7 @@ Write ONE WhatsApp MARKETING message template for the requested seasonal event/c
 
 META TEMPLATE RULES (must follow exactly):
 - "name": lowercase letters, digits and underscores only, max 60 chars, descriptive and unique for this campaign.
-- "bodyText": 1-1024 characters. Use {{1}}, {{2}}, ... placeholders only when a customer name/order detail makes the message better. Variables must be sequential from {{1}}. Never start or end the body with a variable, and never put a variable alone on a line. Put a space or punctuation between variables and adjacent words.
+- "bodyText": 1-1024 characters. Use {{1}}, {{2}}, ... placeholders only when a customer name/order detail makes the message better. Variables must be sequential from {{1}} and written exactly as {{1}} (no named variables like {{first_name}}, no spaces inside the braces). Never start or end the body with a variable, never put a variable alone on a line, never place two variables next to each other (put a word between them), and keep a space between variables and adjacent words.
 - "examples": exactly one short sample value per body variable, in order. Empty array when the body has no variables.
 - "headerText": optional, max 60 characters, no variables.
 - "footerText": optional, max 60 characters, no variables.
@@ -185,12 +194,12 @@ ${knowledgeText}`;
   if (!bodyText) {
     throw new AiServiceError("AI_TEMPLATE_INVALID", "The AI response had no message body; try generating again", 502);
   }
-  const headerText = typeof parsedRaw.headerText === "string" ? parsedRaw.headerText.trim().slice(0, 60) : "";
-  const footerText = typeof parsedRaw.footerText === "string" ? parsedRaw.footerText.trim().slice(0, 60) : "";
+  const headerText = typeof parsedRaw.headerText === "string" ? clampText(parsedRaw.headerText.trim(), 60) : "";
+  const footerText = typeof parsedRaw.footerText === "string" ? clampText(parsedRaw.footerText.trim(), 60) : "";
   const examples = Array.isArray(parsedRaw.examples)
     ? parsedRaw.examples
         .filter((value): value is string => typeof value === "string" && value.trim() !== "")
-        .map((value) => value.trim().slice(0, 1024))
+        .map((value) => clampText(value.trim(), 1024))
         .slice(0, 20)
     : [];
 
@@ -199,7 +208,7 @@ ${knowledgeText}`;
     language: input.language,
     category: "MARKETING",
     headerText,
-    bodyText: bodyText.slice(0, 1024),
+    bodyText: clampText(bodyText, 1024),
     footerText,
     examples,
     buttons: normalizeButtons(parsedRaw.buttons),

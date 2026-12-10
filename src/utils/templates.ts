@@ -26,6 +26,9 @@ export const TEMPLATE_LIMITS = {
 /** NBSP, zero-width and other Unicode spaces that break Meta's variable parser. */
 const IRREGULAR_SPACE = /[\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000\uFEFF]/;
 
+/** Any double-brace token, well-formed or not ({{1}}, {{name}}, {{ 1 }}, {{}}). */
+const ANY_BRACE_TOKEN = /\{\{[^{}]*\}\}/g;
+
 export interface TemplateBodyIssue {
   field: "bodyText" | "headerText" | "footerText" | "examples" | "name";
   message: string;
@@ -33,6 +36,43 @@ export interface TemplateBodyIssue {
 
 function uniqueVarIndexes(text: string): number[] {
   return Array.from(new Set(Array.from(text.matchAll(/\{\{(\d+)\}\}/g), (m) => Number(m[1])))).sort((a, b) => a - b);
+}
+
+/** Brace tokens that are not positional {{n}} — named, spaced, or empty placeholders. */
+function invalidVarTokens(text: string): string[] {
+  const bad: string[] = [];
+  for (const m of text.matchAll(ANY_BRACE_TOKEN)) {
+    if (!/^\{\{\d+\}\}$/.test(m[0]) && !bad.includes(m[0])) bad.push(m[0]);
+  }
+  return bad;
+}
+
+/** True when a brace survives after well-formed tokens are removed (e.g. "{{1}", "{1}"). */
+function hasStrayBraces(text: string): boolean {
+  return /[{}]/.test(text.replace(ANY_BRACE_TOKEN, ""));
+}
+
+/** Consecutive {{n}} tokens with no word between them ("{{1}} {{2}}", "{{1}},{{2}}"). */
+function adjacentVarPairs(text: string): string[] {
+  const pairs: string[] = [];
+  const tokens = Array.from(text.matchAll(/\{\{\d+\}\}/g));
+  for (let i = 1; i < tokens.length; i += 1) {
+    const prevEnd = (tokens[i - 1].index ?? 0) + tokens[i - 1][0].length;
+    const between = text.slice(prevEnd, tokens[i].index ?? 0);
+    if (!/[\p{L}\p{N}]/u.test(between)) pairs.push(`${tokens[i - 1][0]} / ${tokens[i][0]}`);
+  }
+  return pairs;
+}
+
+/** Variable numbers Meta rejects: {{0}} and leading zeros like {{01}}. */
+function invalidVarNumbers(text: string): string[] {
+  const bad: string[] = [];
+  for (const m of text.matchAll(/\{\{(\d+)\}\}/g)) {
+    if (m[1] === "0" || (m[1].length > 1 && m[1].startsWith("0"))) {
+      if (!bad.includes(m[0])) bad.push(m[0]);
+    }
+  }
+  return bad;
 }
 
 /**
@@ -68,6 +108,34 @@ export function validateTemplateContent(input: {
 
   const trimmed = body.trim();
   if (trimmed) {
+    const badTokens = invalidVarTokens(body);
+    if (badTokens.length > 0) {
+      issues.push({
+        field: "bodyText",
+        message: `Invalid variable syntax (${badTokens.slice(0, 3).join(", ")}). Use numbered variables like {{1}} with no spaces inside the braces; named variables like {{name}} are not supported`,
+      });
+    }
+    if (hasStrayBraces(body)) {
+      issues.push({
+        field: "bodyText",
+        message: "Contains a stray '{' or '}' — write each variable exactly as {{1}}, {{2}}, … with double braces",
+      });
+    }
+    const badNumbers = invalidVarNumbers(body);
+    if (badNumbers.length > 0) {
+      issues.push({
+        field: "bodyText",
+        message: `Variable numbers must start at {{1}} and count up without leading zeros (found ${badNumbers.join(", ")})`,
+      });
+    }
+    const adjacent = adjacentVarPairs(body);
+    if (adjacent.length > 0) {
+      issues.push({
+        field: "bodyText",
+        message: `Variables ${adjacent.slice(0, 3).join(", ")} are next to each other; add a word between them (spaces or punctuation alone are not enough)`,
+      });
+    }
+
     if (/^\{\{\d+\}\}/.test(trimmed)) {
       issues.push({ field: "bodyText", message: "Body cannot start with a variable; add static text before it" });
     }
@@ -114,8 +182,8 @@ export function validateTemplateContent(input: {
   }
 
   if (input.headerText) {
-    if (/\{\{\d+\}\}/.test(input.headerText)) {
-      issues.push({ field: "headerText", message: "Header text cannot contain variables" });
+    if (/[{}]/.test(input.headerText)) {
+      issues.push({ field: "headerText", message: "Header text cannot contain variables or braces" });
     }
     if (input.headerText.length > TEMPLATE_LIMITS.headerTextMax) {
       issues.push({ field: "headerText", message: `Header text exceeds ${TEMPLATE_LIMITS.headerTextMax} characters` });
@@ -123,8 +191,8 @@ export function validateTemplateContent(input: {
   }
 
   if (input.footerText) {
-    if (/\{\{\d+\}\}|\{\{/.test(input.footerText)) {
-      issues.push({ field: "footerText", message: "Footer text cannot contain variables" });
+    if (/[{}]/.test(input.footerText)) {
+      issues.push({ field: "footerText", message: "Footer text cannot contain variables or braces" });
     }
     if (input.footerText.length > TEMPLATE_LIMITS.footerMax) {
       issues.push({ field: "footerText", message: `Footer exceeds ${TEMPLATE_LIMITS.footerMax} characters` });

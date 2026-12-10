@@ -14,6 +14,8 @@ interface RawMetaError {
   code?: number;
   error_subcode?: number;
   type?: string;
+  error_user_title?: string;
+  error_user_msg?: string;
   error_data?: { details?: string; blame_field?: string };
   fbtrace_id?: string;
 }
@@ -34,6 +36,11 @@ const HINTS: Record<number, string> = {
   132018: "This category is not allowed for the template content (e.g. marketing text in a utility template).",
   132019: "This template needs more sample values or was rejected for content. Review the samples.",
   132068: "The WhatsApp account is restricted. Check Account Quality in WhatsApp Manager.",
+  2388047: "Meta rejected the header format. Header text must be plain text without variables or braces.",
+  2388072:
+    "Meta rejected the message body formatting. Use numbered variables like {{1}} — never named ones like {{name}} or spaced braces like {{ 1 }}. Keep a word between two variables, and do not start or end the body with a variable.",
+  2388073: "Meta rejected the footer format. The footer must be plain text without variables or braces.",
+  2388293: "The body has too many variables for its length. Add more static text or remove some variables.",
 };
 
 function asRaw(body: unknown): RawMetaError | null {
@@ -46,6 +53,12 @@ export function readMetaError(err: unknown): MetaErrorDetail | null {
   const raw = asRaw((err as { metaBody?: unknown } | null)?.metaBody);
   if (raw) {
     const subcode = raw.error_subcode;
+    // Meta often explains the rejection in error_user_msg or error_data.details;
+    // append it so the UI shows the specific reason, not just "Invalid parameter".
+    const metaSaid = raw.error_user_msg?.trim() || raw.error_data?.details?.trim() || raw.error_user_title?.trim();
+    const hint = [raw.code !== undefined ? HINTS[subcode ?? raw.code] : undefined, metaSaid]
+      .filter((part): part is string => !!part)
+      .join(" ") || undefined;
     return {
       message: raw.message ?? (err instanceof Error ? err.message : "Meta rejected the request"),
       code: raw.code,
@@ -53,7 +66,7 @@ export function readMetaError(err: unknown): MetaErrorDetail | null {
       type: raw.type,
       blameField: raw.error_data?.blame_field,
       traceId: raw.fbtrace_id,
-      hint: raw.code !== undefined ? HINTS[subcode ?? raw.code] : undefined,
+      hint,
     };
   }
   // No structured body: keep the raw Graph message, which already describes the failure.
