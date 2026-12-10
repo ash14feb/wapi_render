@@ -6,6 +6,7 @@ import { prisma } from "../config/prisma";
 import { parseVerifyQuery, verifyMetaSignature } from "../utils/webhook";
 import { sendError, sendSuccess } from "../utils/response";
 import { MetaApiError } from "../services/meta/meta-client";
+import { handleInstagramInboundAi } from "../services/ai/channelResponder";
 import {
   InstagramServiceError,
   connectTenant,
@@ -91,7 +92,9 @@ export function receiveInstagram(req: Request, res: Response): void {
 
   // Ack immediately; Meta retries on timeouts and the mid dedupe makes it safe.
   setImmediate(() => {
-    void processInstagramWebhook(req.body).catch(() => undefined);
+    void processInstagramWebhook(req.body, (event) => {
+      void handleInstagramInboundAi(event).catch(() => undefined);
+    }).catch(() => undefined);
   });
   sendSuccess(res, { ack: true });
 }

@@ -3,6 +3,7 @@ import {
   getConversationHandler,
   listConversationsHandler,
   listMessagesHandler,
+  markConversationReadHandler,
   sendMessageHandler,
 } from "../controllers/conversations.controller";
 import { authenticate } from "../middleware/auth";
@@ -16,3 +17,4 @@ conversationsRouter.get("/conversations", authenticate, listConversationsHandler
 conversationsRouter.get("/conversations/:id", authenticate, getConversationHandler);
 conversationsRouter.get("/conversations/:id/messages", authenticate, listMessagesHandler);
 conversationsRouter.post("/conversations/:id/messages", authenticate, sendMessageHandler);
+conversationsRouter.post("/conversations/:id/read", authenticate, markConversationReadHandler);

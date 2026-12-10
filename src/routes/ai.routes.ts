@@ -7,6 +7,8 @@ import {
   getAiSettingsHandler,
   getAiStatsHandler,
   getConversationAiStateHandler,
+  getFacebookConversationAiStateHandler,
+  getInstagramConversationAiStateHandler,
   listAiLogsHandler,
   listKnowledgeHandler,
   listOffersHandler,
@@ -14,6 +16,8 @@ import {
   testAiProviderHandler,
   updateAiSettingsHandler,
   updateConversationAiStateHandler,
+  updateFacebookConversationAiStateHandler,
+  updateInstagramConversationAiStateHandler,
   updateKnowledgeHandler,
   updateOfferHandler,
 } from "../controllers/ai.controller";
@@ -43,3 +47,9 @@ aiRouter.delete("/ai/offers/:id", authenticate, adminOnly, deleteOfferHandler);
 
 aiRouter.get("/ai/conversations/:id/state", authenticate, getConversationAiStateHandler);
 aiRouter.put("/ai/conversations/:id/state", authenticate, updateConversationAiStateHandler);
+
+aiRouter.get("/ai/instagram/conversations/:id/state", authenticate, getInstagramConversationAiStateHandler);
+aiRouter.put("/ai/instagram/conversations/:id/state", authenticate, updateInstagramConversationAiStateHandler);
+
+aiRouter.get("/ai/facebook/conversations/:id/state", authenticate, getFacebookConversationAiStateHandler);
+aiRouter.put("/ai/facebook/conversations/:id/state", authenticate, updateFacebookConversationAiStateHandler);

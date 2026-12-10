@@ -3,6 +3,7 @@ import {
   getConversation,
   listConversations,
   listMessages,
+  markConversationRead,
   sendConversationMessage,
 } from "../services/whatsapp/conversations.service";
 import { WhatsappServiceError } from "../services/whatsapp/whatsapp.service";
@@ -49,6 +50,20 @@ export async function listMessagesHandler(req: Request, res: Response): Promise<
   } catch (err) {
     if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status);
     else sendError(res, "MESSAGES_FAILED", "Unable to load messages", 500);
+  }
+}
+
+export async function markConversationReadHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  try {
+    await markConversationRead(req.auth.tenantId, req.params.id);
+    sendSuccess(res, { read: true });
+  } catch (err) {
+    if (err instanceof WhatsappServiceError) sendError(res, err.code, err.message, err.status);
+    else sendError(res, "CONVERSATION_FAILED", "Unable to mark conversation as read", 500);
   }
 }
 

@@ -569,7 +569,12 @@ export async function markConversationRead(tenantId: string, conversationId: str
   }
 }
 
-export async function sendInstagramText(tenantId: string, conversationId: string, text: string) {
+export async function sendInstagramText(
+  tenantId: string,
+  conversationId: string,
+  text: string,
+  options: { messageType?: string } = {},
+) {
   const conversation = await prisma.instagramConversation.findFirst({
     where: { id: conversationId, tenantId },
     include: {
@@ -627,7 +632,7 @@ export async function sendInstagramText(tenantId: string, conversationId: string
         conversationId,
         igMessageId: mid,
         direction: "OUTBOUND",
-        messageType: "TEXT",
+        messageType: options.messageType ?? "TEXT",
         textContent: text,
         status: "SENT",
         messageTimestamp: now,
@@ -658,12 +663,26 @@ interface AccountForWebhook {
   connection: { encryptedAccessToken: string; status: string };
 }
 
+/** Fired for each newly stored inbound DM; the webhook controller hooks AI here. */
+export interface InstagramInboundEvent {
+  tenantId: string;
+  conversationId: string;
+  messageId: string;
+  text: string;
+  contactName: string | null;
+}
+
+export type InstagramInboundHandler = (event: InstagramInboundEvent) => void;
+
 /**
  * Persist Unified Login messaging webhooks into the standalone Instagram inbox.
  * entry.id is the professional account; sender.id is the customer IGSID.
  * Idempotent on the Meta message id (mid).
  */
-export async function processInstagramWebhook(payload: unknown): Promise<{ applied: number }> {
+export async function processInstagramWebhook(
+  payload: unknown,
+  onInbound?: InstagramInboundHandler,
+): Promise<{ applied: number }> {
   const entries = Array.isArray((payload as { entry?: unknown[] })?.entry)
     ? ((payload as { entry: unknown[] }).entry as Array<Record<string, unknown>>)
     : [];
@@ -700,12 +719,19 @@ export async function processInstagramWebhook(payload: unknown): Promise<{ appli
       /* profile enrichment is optional */
     }
 
-    const events = [
+    // Standby events belong to another app in the same account: store them,
+    // but never auto-reply from our AI while that app owns the thread.
+    const live = [
       ...(Array.isArray(entry.messaging) ? (entry.messaging as unknown[]) : []),
+    ] as Array<Record<string, any>>;
+    const standby = [
       ...(Array.isArray(entry.standby) ? (entry.standby as unknown[]) : []),
     ] as Array<Record<string, any>>;
 
-    for (const event of events) {
+    for (const event of live) {
+      applied += await handleMessagingEvent(account, accessToken, event, onInbound);
+    }
+    for (const event of standby) {
       applied += await handleMessagingEvent(account, accessToken, event);
     }
 
@@ -820,7 +846,8 @@ async function findRecentOutboundTwin(
       tenantId,
       conversationId,
       direction: "OUTBOUND",
-      messageType,
+      // AI replies are stored as "AI" but the echo webhook still reports TEXT.
+      messageType: messageType === "TEXT" ? { in: ["TEXT", "AI"] } : messageType,
       ...(text ? { textContent: text } : {}),
       createdAt: { gte: new Date(Date.now() - OUTBOUND_TWIN_WINDOW_MS) },
     },
@@ -832,6 +859,7 @@ async function handleMessagingEvent(
   account: AccountForWebhook,
   accessToken: string,
   event: Record<string, any>,
+  onInbound?: InstagramInboundHandler,
 ): Promise<number> {
   const isEcho = event?.message?.is_echo === true || String(event?.sender?.id ?? "") === account.igUserId;
   const senderId = event?.sender?.id ? String(event.sender.id) : "";
@@ -923,8 +951,9 @@ async function handleMessagingEvent(
   }
 
   let created = false;
+  let createdId: string | null = null;
   try {
-    await prisma.instagramMessage.create({
+    const row = await prisma.instagramMessage.create({
       data: {
         tenantId: account.tenantId,
         conversationId: conversation.id,
@@ -938,6 +967,7 @@ async function handleMessagingEvent(
       },
     });
     created = true;
+    createdId = row.id;
   } catch (err) {
     if ((err as { code?: string }).code !== "P2002") throw err;
   }
@@ -946,6 +976,20 @@ async function handleMessagingEvent(
     await prisma.instagramConversation
       .update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } })
       .catch(() => undefined);
+    if (createdId && text && text.trim()) {
+      try {
+        onInbound?.({
+          tenantId: account.tenantId,
+          conversationId: conversation.id,
+          messageId: createdId,
+          text,
+          contactName:
+            conversation.name ?? (conversation.username ? `@${conversation.username}` : null),
+        });
+      } catch {
+        // AI auto-reply is best-effort; never fail webhook ingestion.
+      }
+    }
   }
 
   // Best-effort customer profile (username/name/photo) for new threads.

@@ -6,6 +6,7 @@ import { prisma } from "../config/prisma";
 import { parseVerifyQuery, verifyMetaSignature } from "../utils/webhook";
 import { sendError, sendSuccess } from "../utils/response";
 import { MetaApiError } from "../services/meta/meta-client";
+import { handleFacebookInboundAi } from "../services/ai/channelResponder";
 import {
   FacebookServiceError,
   connectTenant,
@@ -90,7 +91,9 @@ export function receiveFacebook(req: Request, res: Response): void {
   }
 
   setImmediate(() => {
-    void processFacebookWebhook(req.body).catch(() => undefined);
+    void processFacebookWebhook(req.body, (event) => {
+      void handleFacebookInboundAi(event).catch(() => undefined);
+    }).catch(() => undefined);
   });
   sendSuccess(res, { ack: true });
 }

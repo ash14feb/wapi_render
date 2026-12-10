@@ -163,7 +163,6 @@ model Conversation {
   whatsappAccount WhatsappAccount @relation(fields: [whatsappAccountId], references: [id], onDelete: Cascade)
   contact         Contact         @relation(fields: [contactId], references: [id], onDelete: Cascade)
   messages        Message[]
-  aiState         AiConversationState?
 
   @@unique([tenantId, whatsappAccountId, contactId])
   @@index([tenantId])
@@ -458,6 +457,9 @@ model AiSetting {
   id                  String    @id @default(cuid())
   tenantId            String    @unique @map("tenant_id")
   enabled             Boolean   @default(false)
+  whatsappEnabled     Boolean   @default(true) @map("whatsapp_enabled")
+  instagramEnabled    Boolean   @default(false) @map("instagram_enabled")
+  facebookEnabled     Boolean   @default(false) @map("facebook_enabled")
   providerBaseUrl     String    @default("https://api.openai.com/v1") @map("provider_base_url")
   encryptedApiKey     String?   @map("encrypted_api_key") @db.Text
   apiKeyLast4         String?   @map("api_key_last4")
@@ -532,7 +534,9 @@ model AiOffer {
 model AiConversationState {
   id                String    @id @default(cuid())
   tenantId          String    @map("tenant_id")
-  conversationId    String    @unique @map("conversation_id")
+  /// WHATSAPP | INSTAGRAM | FACEBOOK
+  channel           String    @default("WHATSAPP")
+  conversationId    String    @map("conversation_id")
   aiEnabled         Boolean?  @map("ai_enabled")
   summary           String?   @db.Text
   factsJson         String?   @map("facts_json") @db.Text
@@ -545,9 +549,9 @@ model AiConversationState {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@unique([channel, conversationId])
   @@index([tenantId])
   @@map("ai_conversation_states")
 }
@@ -843,6 +847,8 @@ model FacebookPost {
 model AiResponseLog {
   id               String   @id @default(cuid())
   tenantId         String   @map("tenant_id")
+  /// WHATSAPP | INSTAGRAM | FACEBOOK
+  channel          String   @default("WHATSAPP")
   conversationId   String   @map("conversation_id")
   inboundMessageId String?  @map("inbound_message_id")
   outboundMessageId String? @map("outbound_message_id")

@@ -26,6 +26,9 @@ export class AiServiceError extends Error {
 export interface AiSettingsDto {
   id: string | null;
   enabled: boolean;
+  whatsappEnabled: boolean;
+  instagramEnabled: boolean;
+  facebookEnabled: boolean;
   providerBaseUrl: string;
   hasApiKey: boolean;
   apiKeyLast4: string | null;
@@ -53,6 +56,9 @@ export interface AiSettingsDto {
 
 const DEFAULTS: Omit<AiSettingsDto, "id" | "updatedAt" | "lastTestAt" | "lastTestStatus"> = {
   enabled: false,
+  whatsappEnabled: true,
+  instagramEnabled: false,
+  facebookEnabled: false,
   providerBaseUrl: "https://api.openai.com/v1",
   hasApiKey: false,
   apiKeyLast4: null,
@@ -92,6 +98,9 @@ function parseDiscountPolicy(raw: string | null): AiDiscountPolicy | null {
 function toDto(row: {
   id: string;
   enabled: boolean;
+  whatsappEnabled: boolean;
+  instagramEnabled: boolean;
+  facebookEnabled: boolean;
   providerBaseUrl: string;
   encryptedApiKey: string | null;
   apiKeyLast4: string | null;
@@ -120,6 +129,9 @@ function toDto(row: {
   return {
     id: row.id,
     enabled: row.enabled,
+    whatsappEnabled: row.whatsappEnabled,
+    instagramEnabled: row.instagramEnabled,
+    facebookEnabled: row.facebookEnabled,
     providerBaseUrl: row.providerBaseUrl,
     hasApiKey: Boolean(row.encryptedApiKey),
     apiKeyLast4: row.apiKeyLast4,
@@ -168,6 +180,9 @@ export async function updateAiSettings(
 
   const data: Record<string, unknown> = {};
   if (input.enabled !== undefined) data.enabled = input.enabled;
+  if (input.whatsappEnabled !== undefined) data.whatsappEnabled = input.whatsappEnabled;
+  if (input.instagramEnabled !== undefined) data.instagramEnabled = input.instagramEnabled;
+  if (input.facebookEnabled !== undefined) data.facebookEnabled = input.facebookEnabled;
   if (input.providerBaseUrl !== undefined) data.providerBaseUrl = input.providerBaseUrl.trim().replace(/\/+$/, "");
   if (input.model !== undefined) data.model = input.model.trim();
   if (input.temperature !== undefined) data.temperature = input.temperature;
@@ -240,6 +255,9 @@ export async function getRuntimeAiConfig(tenantId: string): Promise<AiRuntimeCon
   }
   return {
     tenantId: row.tenantId,
+    whatsappEnabled: row.whatsappEnabled,
+    instagramEnabled: row.instagramEnabled,
+    facebookEnabled: row.facebookEnabled,
     providerBaseUrl: row.providerBaseUrl,
     apiKey,
     model: row.model,

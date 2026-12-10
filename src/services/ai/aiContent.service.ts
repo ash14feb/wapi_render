@@ -161,20 +161,58 @@ export async function getAiStats(tenantId: string) {
   };
 }
 
-async function assertConversation(tenantId: string, conversationId: string): Promise<void> {
-  const conversation = await prisma.conversation.findFirst({
-    where: { id: conversationId, tenantId },
-    select: { id: true },
-  });
-  if (!conversation) throw new AiServiceError("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
+export type AiStateChannel = "WHATSAPP" | "INSTAGRAM" | "FACEBOOK";
+
+async function assertConversation(
+  tenantId: string,
+  channel: AiStateChannel,
+  conversationId: string,
+): Promise<void> {
+  const found =
+    channel === "INSTAGRAM"
+      ? await prisma.instagramConversation.findFirst({
+          where: { id: conversationId, tenantId },
+          select: { id: true },
+        })
+      : channel === "FACEBOOK"
+        ? await prisma.facebookConversation.findFirst({
+            where: { id: conversationId, tenantId },
+            select: { id: true },
+          })
+        : await prisma.conversation.findFirst({
+            where: { id: conversationId, tenantId },
+            select: { id: true },
+          });
+  if (!found) throw new AiServiceError("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
 }
 
-export async function getConversationAiState(tenantId: string, conversationId: string) {
-  await assertConversation(tenantId, conversationId);
-  const state = await prisma.aiConversationState.findUnique({ where: { conversationId } });
+async function setConversationStatus(
+  channel: AiStateChannel,
+  conversationId: string,
+  status: string,
+): Promise<void> {
+  if (channel === "INSTAGRAM") {
+    await prisma.instagramConversation.update({ where: { id: conversationId }, data: { status } });
+  } else if (channel === "FACEBOOK") {
+    await prisma.facebookConversation.update({ where: { id: conversationId }, data: { status } });
+  } else {
+    await prisma.conversation.update({ where: { id: conversationId }, data: { status } });
+  }
+}
+
+export async function getConversationAiState(
+  tenantId: string,
+  conversationId: string,
+  channel: AiStateChannel = "WHATSAPP",
+) {
+  await assertConversation(tenantId, channel, conversationId);
+  const state = await prisma.aiConversationState.findUnique({
+    where: { channel_conversationId: { channel, conversationId } },
+  });
   if (!state) {
     return {
       conversationId,
+      channel,
       aiEnabled: null,
       summary: null,
       facts: {},
@@ -192,6 +230,7 @@ export async function getConversationAiState(tenantId: string, conversationId: s
   }
   return {
     conversationId,
+    channel,
     aiEnabled: state.aiEnabled,
     summary: state.summary,
     facts,
@@ -206,9 +245,12 @@ export async function updateConversationAiState(
   tenantId: string,
   conversationId: string,
   input: AiConversationStateInput,
+  channel: AiStateChannel = "WHATSAPP",
 ) {
-  await assertConversation(tenantId, conversationId);
-  const existing = await prisma.aiConversationState.findUnique({ where: { conversationId } });
+  await assertConversation(tenantId, channel, conversationId);
+  const existing = await prisma.aiConversationState.findUnique({
+    where: { channel_conversationId: { channel, conversationId } },
+  });
   const data: Record<string, unknown> = {};
   if (input.aiEnabled !== undefined) data.aiEnabled = input.aiEnabled;
   if (input.resetMemory) {
@@ -220,12 +262,12 @@ export async function updateConversationAiState(
   }
   if (input.aiEnabled === true) {
     data.handoffAt = null;
-    await prisma.conversation.update({ where: { id: conversationId }, data: { status: "OPEN" } });
+    await setConversationStatus(channel, conversationId, "OPEN");
   }
   if (existing) {
     await prisma.aiConversationState.update({ where: { id: existing.id }, data });
   } else {
-    await prisma.aiConversationState.create({ data: { tenantId, conversationId, ...data } });
+    await prisma.aiConversationState.create({ data: { tenantId, channel, conversationId, ...data } });
   }
-  return getConversationAiState(tenantId, conversationId);
+  return getConversationAiState(tenantId, conversationId, channel);
 }

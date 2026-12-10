@@ -278,3 +278,67 @@ export async function updateConversationAiStateHandler(req: Request, res: Respon
     handleError(res, err);
   }
 }
+
+export async function getInstagramConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  try {
+    sendSuccess(res, await getConversationAiState(req.auth.tenantId, req.params.id, "INSTAGRAM"));
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+export async function updateInstagramConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = aiConversationStateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "Invalid request body", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    sendSuccess(
+      res,
+      await updateConversationAiState(req.auth.tenantId, req.params.id, parsed.data, "INSTAGRAM"),
+    );
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+export async function getFacebookConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  try {
+    sendSuccess(res, await getConversationAiState(req.auth.tenantId, req.params.id, "FACEBOOK"));
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+export async function updateFacebookConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = aiConversationStateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "Invalid request body", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    sendSuccess(
+      res,
+      await updateConversationAiState(req.auth.tenantId, req.params.id, parsed.data, "FACEBOOK"),
+    );
+  } catch (err) {
+    handleError(res, err);
+  }
+}

@@ -192,6 +192,8 @@ export function normalizeInvitePhone(raw: string): string {
   if (digits.length < 8 || digits.length > 15) {
     throw new StoreInviteServiceError("INVITE_PHONE_INVALID", "Enter a valid phone number with country code", 422);
   }
+  // Local Indian mobile entry: customers type 10 digits, we add the country code.
+  if (digits.length === 10) return `+91${digits}`;
   return `+${digits}`;
 }
 

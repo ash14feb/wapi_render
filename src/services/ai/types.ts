@@ -16,6 +16,9 @@ export interface AiDiscountPolicy {
 
 export interface AiRuntimeConfig {
   tenantId: string;
+  whatsappEnabled: boolean;
+  instagramEnabled: boolean;
+  facebookEnabled: boolean;
   providerBaseUrl: string;
   apiKey: string;
   model: string;

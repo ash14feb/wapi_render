@@ -399,7 +399,12 @@ export async function markConversationRead(tenantId: string, conversationId: str
   }
 }
 
-export async function sendConversationText(tenantId: string, conversationId: string, text: string) {
+export async function sendConversationText(
+  tenantId: string,
+  conversationId: string,
+  text: string,
+  options: { messageType?: string } = {},
+) {
   const conversation = await prisma.facebookConversation.findFirst({
     where: { id: conversationId, tenantId },
     include: {
@@ -434,7 +439,7 @@ export async function sendConversationText(tenantId: string, conversationId: str
           conversationId,
           fbMessageId: mid,
           direction: "OUTBOUND",
-          messageType: "TEXT",
+          messageType: options.messageType ?? "TEXT",
           textContent: text,
           status: "SENT",
           messageTimestamp: now,
@@ -730,6 +735,17 @@ interface PageForWebhook {
   connection: { status: string };
 }
 
+/** Fired for each newly stored inbound DM; the webhook controller hooks AI here. */
+export interface FacebookInboundEvent {
+  tenantId: string;
+  conversationId: string;
+  messageId: string;
+  text: string;
+  contactName: string | null;
+}
+
+export type FacebookInboundHandler = (event: FacebookInboundEvent) => void;
+
 function toDate(value: unknown): Date | null {
   if (value === undefined || value === null || value === "") return null;
   const numeric = Number(value);
@@ -744,7 +760,10 @@ function toDate(value: unknown): Date | null {
  * Persist Page webhooks: Messenger DMs for the inbox and `feed` comment
  * changes for the comments feed. Idempotent on Meta message/comment ids.
  */
-export async function processFacebookWebhook(payload: unknown): Promise<{ applied: number }> {
+export async function processFacebookWebhook(
+  payload: unknown,
+  onInbound?: FacebookInboundHandler,
+): Promise<{ applied: number }> {
   const entries = Array.isArray((payload as { entry?: unknown[] })?.entry)
     ? ((payload as { entry: unknown[] }).entry as Array<Record<string, unknown>>)
     : [];
@@ -781,12 +800,19 @@ export async function processFacebookWebhook(payload: unknown): Promise<{ applie
       /* profile enrichment is optional */
     }
 
-    const events = [
+    // Standby events belong to another app on the Page: store them, but never
+    // auto-reply from our AI while that app owns the thread.
+    const live = [
       ...(Array.isArray(entry.messaging) ? (entry.messaging as unknown[]) : []),
+    ] as Array<Record<string, any>>;
+    const standby = [
       ...(Array.isArray(entry.standby) ? (entry.standby as unknown[]) : []),
     ] as Array<Record<string, any>>;
 
-    for (const event of events) {
+    for (const event of live) {
+      applied += await handleMessagingEvent(page, pageToken, event, onInbound);
+    }
+    for (const event of standby) {
       applied += await handleMessagingEvent(page, pageToken, event);
     }
 
@@ -812,7 +838,8 @@ async function findRecentOutboundTwin(
       tenantId,
       conversationId,
       direction: "OUTBOUND",
-      messageType,
+      // AI replies are stored as "AI" but the echo webhook still reports TEXT.
+      messageType: messageType === "TEXT" ? { in: ["TEXT", "AI"] } : messageType,
       ...(text ? { textContent: text } : {}),
       createdAt: { gte: new Date(Date.now() - OUTBOUND_TWIN_WINDOW_MS) },
     },
@@ -824,6 +851,7 @@ async function handleMessagingEvent(
   page: PageForWebhook,
   pageToken: string,
   event: Record<string, any>,
+  onInbound?: FacebookInboundHandler,
 ): Promise<number> {
   const isEcho = event?.message?.is_echo === true || String(event?.sender?.id ?? "") === page.pageId;
   const senderId = event?.sender?.id ? String(event.sender.id) : "";
@@ -922,8 +950,9 @@ async function handleMessagingEvent(
   }
 
   let created = false;
+  let createdId: string | null = null;
   try {
-    await prisma.facebookMessage.create({
+    const row = await prisma.facebookMessage.create({
       data: {
         tenantId: page.tenantId,
         conversationId: conversation.id,
@@ -937,6 +966,7 @@ async function handleMessagingEvent(
       },
     });
     created = true;
+    createdId = row.id;
   } catch (err) {
     if ((err as { code?: string }).code !== "P2002") throw err;
   }
@@ -945,6 +975,20 @@ async function handleMessagingEvent(
     await prisma.facebookConversation
       .update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } })
       .catch(() => undefined);
+    if (createdId && text && text.trim()) {
+      try {
+        const fullName = [conversation.firstName, conversation.lastName].filter(Boolean).join(" ");
+        onInbound?.({
+          tenantId: page.tenantId,
+          conversationId: conversation.id,
+          messageId: createdId,
+          text,
+          contactName: conversation.name ?? (fullName || null),
+        });
+      } catch {
+        // AI auto-reply is best-effort; never fail webhook ingestion.
+      }
+    }
   }
 
   // Best-effort customer profile; nameless threads are retried on later inbound

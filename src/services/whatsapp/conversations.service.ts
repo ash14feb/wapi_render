@@ -105,6 +105,22 @@ export async function sendConversationText(
 }
 
 /**
+ * WhatsApp has no stored unread counter; agents "read" a thread by flipping its
+ * inbound RECEIVED rows to READ, which is what the unread badges count.
+ */
+export async function markConversationRead(tenantId: string, conversationId: string): Promise<void> {
+  const conversation = await prisma.conversation.findFirst({
+    where: { id: conversationId, tenantId },
+    select: { id: true },
+  });
+  if (!conversation) throw new WhatsappServiceError("CONVERSATION_NOT_FOUND", "Conversation not found", 404);
+  await prisma.message.updateMany({
+    where: { tenantId, conversationId, direction: "INBOUND", status: "RECEIVED" },
+    data: { status: "READ" },
+  });
+}
+
+/**
  * Persists the outbound row as SENDING *before* calling Meta, so the reply is
  * visible to every inbox immediately and a failure is recorded as FAILED on
  * the same row. The caller gets the row id back as soon as Meta accepts.
