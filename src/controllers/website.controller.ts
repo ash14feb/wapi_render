@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { Request, Response } from "express";
 import { sendError, sendSuccess } from "../utils/response";
@@ -261,10 +262,32 @@ export async function widgetSendHandler(req: Request, res: Response): Promise<vo
   }
 }
 
-/** GET /widget.js — the embeddable script itself (public, cross-origin). */
+function findWidgetScript(): string | null {
+  const candidates = [
+    path.resolve(__dirname, "../../public/widget.js"),
+    path.resolve(process.cwd(), "public/widget.js"),
+    path.resolve(process.cwd(), "Backend/wapi/public/widget.js"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // try the next location
+    }
+  }
+  return null;
+}
+
+/** GET /widget.js and /api/widget.js — the embeddable script (public, cross-origin). */
 export function widgetScriptHandler(_req: Request, res: Response): void {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=300");
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
-  res.sendFile(path.resolve(__dirname, "../../public/widget.js"));
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  const file = findWidgetScript();
+  if (!file) {
+    res.status(404).send("/* UnifyLead widget script is unavailable on this deployment. */");
+    return;
+  }
+  res.sendFile(file);
 }

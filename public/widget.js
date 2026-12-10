@@ -270,8 +270,11 @@
       setColor(config.primaryColor || "#19b89a");
       headTitle.textContent = config.name || "Chat with us";
     })
-    .catch(function () {
-      /* Channel disabled or misconfigured: stay hidden. */
+    .catch(function (err) {
+      /* Channel disabled, wrong origins, or wrong script URL: stay hidden. */
+      if (window.console && console.warn) {
+        console.warn("[UnifyLead] chat widget could not start:", err && err.message ? err.message : err);
+      }
       host.remove();
     });
 })();

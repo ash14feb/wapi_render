@@ -41,6 +41,9 @@ export function createApp(): express.Express {
   // Website widget: served from arbitrary customer domains, so it must be
   // registered before the strict app-origin CORS policy below.
   app.get("/widget.js", widgetScriptHandler);
+  // Reverse proxies commonly forward only /api/* to the backend; this alias
+  // keeps the embed working when the site root is served by a static host.
+  app.get("/api/widget.js", widgetScriptHandler);
   app.use("/api/public/widget", widgetCors, widgetRouter);
 
   const allowedOrigins = config.frontendUrl
