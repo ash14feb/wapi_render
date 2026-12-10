@@ -11,6 +11,7 @@ import {
   getFacebookConversationAiStateHandler,
   getInstagramConversationAiStateHandler,
   listAiLogsHandler,
+  listAiUsageHandler,
   listKnowledgeHandler,
   listOffersHandler,
   runPlaygroundHandler,
@@ -36,6 +37,7 @@ aiRouter.post("/ai/playground", authenticate, adminOnly, runPlaygroundHandler);
 aiRouter.post("/ai/templates/generate", authenticate, adminOnly, generateTemplateHandler);
 aiRouter.get("/ai/stats", authenticate, getAiStatsHandler);
 aiRouter.get("/ai/logs", authenticate, listAiLogsHandler);
+aiRouter.get("/ai/usage", authenticate, adminOnly, listAiUsageHandler);
 
 aiRouter.get("/ai/knowledge", authenticate, listKnowledgeHandler);
 aiRouter.post("/ai/knowledge", authenticate, adminOnly, createKnowledgeHandler);

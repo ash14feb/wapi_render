@@ -6,7 +6,8 @@ import {
   createTemplateSchema,
   type CreateTemplateInput,
 } from "../whatsapp/templates.service";
-import { validateTemplateContent } from "../../utils/templates";
+import { validateTemplateContent, sanitizeHeaderText } from "../../utils/templates";
+import { recordAiUsage } from "./aiUsage.service";
 
 export interface TemplateDraftIssue {
   field: string;
@@ -40,6 +41,7 @@ function clampText(text: string, max: number): string {
   return cut.trimEnd();
 }
 
+/** Meta only accepts plain text in text headers: no line breaks, formatting, emoji or braces. */
 function toTemplateName(raw: unknown): string {
   const text = typeof raw === "string" ? raw : "";
   let name = text
@@ -133,7 +135,7 @@ META TEMPLATE RULES (must follow exactly):
 - "name": lowercase letters, digits and underscores only, max 60 chars, descriptive and unique for this campaign.
 - "bodyText": 1-1024 characters. Use {{1}}, {{2}}, ... placeholders only when a customer name/order detail makes the message better. Variables must be sequential from {{1}} and written exactly as {{1}} (no named variables like {{first_name}}, no spaces inside the braces). Never start or end the body with a variable, never put a variable alone on a line, never place two variables next to each other (put a word between them), and keep a space between variables and adjacent words.
 - "examples": exactly one short sample value per body variable, in order. Empty array when the body has no variables.
-- "headerText": optional, max 60 characters, no variables.
+- "headerText": optional, max 60 characters. Plain text only — no variables, braces, line breaks, emojis or formatting characters (* _ ~ \`).
 - "footerText": optional, max 60 characters, no variables.
 - "buttons": at most 3 total. Allowed types: "QUICK_REPLY" (text only) or "URL" (text + https url, optional example). Do not invent URLs; only include a URL button if the business website is known, otherwise use QUICK_REPLY.
 - Only mention discounts, prices or offers that appear in APPROVED OFFERS. Never invent facts, prices, guarantees or deadlines.
@@ -171,6 +173,7 @@ ${knowledgeText}`;
       jsonMode: true,
     });
     content = result.content;
+    recordAiUsage(tenantId, "TEMPLATE_GENERATOR", result);
   } catch (err) {
     if (err instanceof AiProviderError) {
       throw new AiServiceError(err.code, err.message, err.status ?? 502);
@@ -194,7 +197,7 @@ ${knowledgeText}`;
   if (!bodyText) {
     throw new AiServiceError("AI_TEMPLATE_INVALID", "The AI response had no message body; try generating again", 502);
   }
-  const headerText = typeof parsedRaw.headerText === "string" ? clampText(parsedRaw.headerText.trim(), 60) : "";
+  const headerText = typeof parsedRaw.headerText === "string" ? clampText(sanitizeHeaderText(parsedRaw.headerText), 60) : "";
   const footerText = typeof parsedRaw.footerText === "string" ? clampText(parsedRaw.footerText.trim(), 60) : "";
   const examples = Array.isArray(parsedRaw.examples)
     ? parsedRaw.examples

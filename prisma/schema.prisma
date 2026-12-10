@@ -57,6 +57,7 @@ model Tenant {
   reviewInvites      ReviewInvite[]
   reviewFeedback     ReviewFeedback[]
   apiUsageLogs       ApiUsageLog[]
+  aiUsageLogs        AiUsageLog[]
 
   @@map("tenants")
 }
@@ -978,4 +979,23 @@ model ApiUsageLog {
   @@index([apiKeyId, createdAt])
   @@index([tenantId, statusCode])
   @@map("api_usage_logs")
+}
+
+/// Token accounting for AI provider calls — counts and model only, never prompts.
+model AiUsageLog {
+  id               String   @id @default(cuid())
+  tenantId         String   @map("tenant_id")
+  /// AI_REPLY | CONVERSATION_SUMMARY | TEMPLATE_GENERATOR | AI_TEST | AI_PLAYGROUND
+  source           String
+  model            String?
+  promptTokens     Int?     @map("prompt_tokens")
+  completionTokens Int?     @map("completion_tokens")
+  totalTokens      Int?     @map("total_tokens")
+  latencyMs        Int?     @map("latency_ms")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("ai_usage_logs")
 }

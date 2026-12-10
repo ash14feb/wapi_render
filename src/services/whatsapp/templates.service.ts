@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "../../config/prisma";
 import { config } from "../../config/env";
 import { decryptToken } from "../../utils/crypto";
-import { countTemplateVars, endsWithTemplateVar, validateTemplateContent } from "../../utils/templates";
+import { countTemplateVars, endsWithTemplateVar, sanitizeHeaderText, validateTemplateContent } from "../../utils/templates";
 import { readMetaError } from "../../utils/metaErrors";
 import { createMessageTemplate, fetchMessageTemplates } from "../meta/meta-client";
 import { WhatsappServiceError } from "./whatsapp.service";
@@ -403,6 +403,17 @@ export async function submitTemplate(tenantId: string, id: string) {
   const parsed = createTemplateSchema.safeParse(rawDraft);
   if (!parsed.success) {
     throw new WhatsappServiceError("TEMPLATE_DRAFT_INVALID", "The saved draft is no longer valid; edit and re-save it", 400, parsed.error.flatten());
+  }
+  // Drafts may predate Meta's text-header rules; clean them on submit so the
+  // user is not forced to hand-edit an otherwise valid template.
+  if (parsed.data.headerText) {
+    const cleaned = sanitizeHeaderText(parsed.data.headerText);
+    if (cleaned) {
+      parsed.data.headerText = cleaned;
+    } else {
+      delete parsed.data.headerText;
+      if (parsed.data.headerFormat === "TEXT") parsed.data.headerFormat = "NONE";
+    }
   }
   return createTemplate(tenantId, parsed.data);
 }

@@ -4,6 +4,7 @@ import { decryptToken, encryptToken } from "../../utils/crypto";
 import { discountPolicySchema, salesPlaybookSchema, type AiPlaygroundInput, type AiTestInput, type UpdateAiSettingsInput } from "../../validators/ai.validator";
 import { loadActiveKnowledge, loadActiveOffers, loadBusinessName } from "./aiContext.service";
 import { AiProviderError, chatCompletion, isOfficialOpenAi } from "./openaiClient";
+import { recordAiUsage } from "./aiUsage.service";
 import {
   buildSystemPrompt,
   evaluateDiscountPolicy,
@@ -327,6 +328,7 @@ export async function testAiProvider(tenantId: string, overrides: AiTestInput) {
       jsonMode: false,
     });
     await recordTestStatus(tenantId, "OK");
+    recordAiUsage(tenantId, "AI_TEST", result);
     return {
       ok: true,
       model: result.model,
@@ -373,6 +375,7 @@ export async function runPlayground(tenantId: string, input: AiPlaygroundInput) 
       jsonMode: isOfficialOpenAi(config.providerBaseUrl),
     });
     const parsed = parseAiReply(result.content);
+    recordAiUsage(tenantId, "AI_PLAYGROUND", result);
     const policy = evaluateDiscountPolicy(parsed, offers, config.discountPolicy);
     return {
       reply: policy.violation ? config.fallbackMessage ?? parsed.reply : parsed.reply,

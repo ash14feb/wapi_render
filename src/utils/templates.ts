@@ -23,11 +23,29 @@ export const TEMPLATE_LIMITS = {
   footerMax: 60,
 } as const;
 
+/**
+ * Strips everything Meta rejects in a text header (line breaks, formatting
+ * characters, braces, emojis) so drafts generated or saved before the rules
+ * existed can still be submitted without manual editing.
+ */
+export function sanitizeHeaderText(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[*_~`{}]/g, "")
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** NBSP, zero-width and other Unicode spaces that break Meta's variable parser. */
 const IRREGULAR_SPACE = /[\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000\uFEFF]/;
 
 /** Any double-brace token, well-formed or not ({{1}}, {{name}}, {{ 1 }}, {{}}). */
 const ANY_BRACE_TOKEN = /\{\{[^{}]*\}\}/g;
+
+/** Meta rejects emojis and text formatting in text headers (error 2388047/2388072). */
+const HEADER_EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+const HEADER_FORMATTING = /[*_~`]/;
 
 export interface TemplateBodyIssue {
   field: "bodyText" | "headerText" | "footerText" | "examples" | "name";
@@ -184,6 +202,15 @@ export function validateTemplateContent(input: {
   if (input.headerText) {
     if (/[{}]/.test(input.headerText)) {
       issues.push({ field: "headerText", message: "Header text cannot contain variables or braces" });
+    }
+    if (/[\r\n]/.test(input.headerText)) {
+      issues.push({ field: "headerText", message: "Header text cannot contain line breaks" });
+    }
+    if (HEADER_FORMATTING.test(input.headerText)) {
+      issues.push({ field: "headerText", message: "Header text cannot contain formatting characters (*, _, ~, `)" });
+    }
+    if (HEADER_EMOJI.test(input.headerText)) {
+      issues.push({ field: "headerText", message: "Header text cannot contain emojis" });
     }
     if (input.headerText.length > TEMPLATE_LIMITS.headerTextMax) {
       issues.push({ field: "headerText", message: `Header text exceeds ${TEMPLATE_LIMITS.headerTextMax} characters` });

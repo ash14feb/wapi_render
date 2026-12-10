@@ -8,6 +8,7 @@ import { showTypingIndicator, clearTypingIndicator } from "../whatsapp/typing";
 import { loadActiveKnowledge, loadActiveOffers, loadBusinessName } from "./aiContext.service";
 import { getRuntimeAiConfig, type AiServiceError } from "./aiSettings.service";
 import { AiProviderError, chatCompletion, isOfficialOpenAi } from "./openaiClient";
+import { recordAiUsage } from "./aiUsage.service";
 import {
   buildChatMessages,
   buildSystemPrompt,
@@ -116,6 +117,7 @@ async function logResponse(params: {
 }
 
 async function summarizeConversation(
+  tenantId: string,
   config: AiRuntimeConfig,
   history: Array<{ direction: string; textContent: string | null }>,
   customerText: string,
@@ -151,6 +153,7 @@ Assistant: ${assistantReply}`;
     maxRetries: 0,
     jsonMode: false,
   });
+  recordAiUsage(tenantId, "CONVERSATION_SUMMARY", result);
   return result.content.trim().slice(0, 4000);
 }
 
@@ -233,6 +236,7 @@ export async function runAiReply(job: AiReplyJob): Promise<AiOutcome> {
     });
 
     const parsed: AiParsedReply = parseAiReply(result.content);
+    recordAiUsage(job.tenantId, "AI_REPLY", result);
     const policy = evaluateDiscountPolicy(parsed, offers, runtime.discountPolicy);
     const policyBlocked = policy.violation || policy.requireHandoff;
     const handoff = policyBlocked || (runtime.handoffEnabled && parsed.handoff);
@@ -285,7 +289,7 @@ export async function runAiReply(job: AiReplyJob): Promise<AiOutcome> {
       .catch(() => undefined);
 
     if (turns >= 8) {
-      void summarizeConversation(runtime, job.history, job.text, reply, state.summary)
+      void summarizeConversation(job.tenantId, runtime, job.history, job.text, reply, state.summary)
         .then((summary) =>
           prisma.aiConversationState.update({
             where: { id: state.id },

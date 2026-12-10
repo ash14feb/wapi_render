@@ -36,7 +36,8 @@ const HINTS: Record<number, string> = {
   132018: "This category is not allowed for the template content (e.g. marketing text in a utility template).",
   132019: "This template needs more sample values or was rejected for content. Review the samples.",
   132068: "The WhatsApp account is restricted. Check Account Quality in WhatsApp Manager.",
-  2388047: "Meta rejected the header format. Header text must be plain text without variables or braces.",
+  2388047:
+    "Meta rejected the header format. Text headers must be plain text — no line breaks, emojis, asterisks, formatting characters (* _ ~ `) or variables.",
   2388072:
     "Meta rejected the message body formatting. Use numbered variables like {{1}} — never named ones like {{name}} or spaced braces like {{ 1 }}. Keep a word between two variables, and do not start or end the body with a variable.",
   2388073: "Meta rejected the footer format. The footer must be plain text without variables or braces.",

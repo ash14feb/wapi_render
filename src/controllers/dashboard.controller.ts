@@ -141,6 +141,7 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     facebookMessages,
     facebookComments,
     googleReviews,
+    reviewFeedback,
     inviteContactsTotal,
     inviteContactsToday,
     unread,
@@ -168,6 +169,11 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     prisma.facebookMessage.count({ where: { tenantId } }),
     prisma.facebookComment.count({ where: { tenantId } }),
     prisma.googleReview.count({ where: { tenantId } }),
+    prisma.reviewFeedback.aggregate({
+      where: { tenantId },
+      _count: { _all: true },
+      _avg: { rating: true },
+    }),
     prisma.inviteContact.count({ where: { tenantId } }),
     prisma.inviteContact.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     unreadCounts(tenantId),
@@ -188,6 +194,10 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
       googleReviews,
     },
     inviteContacts: { total: inviteContactsTotal, today: inviteContactsToday },
+    reviewFeedback: {
+      count: reviewFeedback._count._all,
+      averageRating: reviewFeedback._avg.rating,
+    },
     unread,
   });
 }

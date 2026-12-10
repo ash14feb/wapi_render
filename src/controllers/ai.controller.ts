@@ -21,6 +21,7 @@ import {
   updateAiSettings,
 } from "../services/ai/aiSettings.service";
 import { generateTemplateDraft } from "../services/ai/templateDesigner.service";
+import { listAiUsage } from "../services/ai/aiUsage.service";
 import {
   aiConversationStateSchema,
   aiPlaygroundSchema,
@@ -268,6 +269,17 @@ export async function listAiLogsHandler(req: Request, res: Response): Promise<vo
   } catch (err) {
     handleError(res, err);
   }
+}
+
+export async function listAiUsageHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const source = typeof req.query.source === "string" ? req.query.source : undefined;
+  const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 25;
+  sendSuccess(res, await listAiUsage(req.auth.tenantId, { source, cursor, limit }));
 }
 
 export async function getConversationAiStateHandler(req: Request, res: Response): Promise<void> {
