@@ -25,6 +25,9 @@ import { reviewRouter } from "./routes/review.routes";
 import { publicRouter } from "./routes/public.routes";
 import { publicDocsRouter } from "./routes/publicDocs.routes";
 import { internalRouter } from "./routes/internal.routes";
+import { websiteRouter, widgetRouter } from "./routes/website.routes";
+import { widgetCors } from "./middleware/widgetCors";
+import { widgetScriptHandler } from "./controllers/website.controller";
 import { errorHandler } from "./middleware/errorHandler";
 
 export function createApp(): express.Express {
@@ -34,6 +37,12 @@ export function createApp(): express.Express {
   // Express is told to trust the single forwarding hop.
   app.set("trust proxy", 1);
   app.use(helmet());
+
+  // Website widget: served from arbitrary customer domains, so it must be
+  // registered before the strict app-origin CORS policy below.
+  app.get("/widget.js", widgetScriptHandler);
+  app.use("/api/public/widget", widgetCors, widgetRouter);
+
   const allowedOrigins = config.frontendUrl
     .split(",")
     .map((o) => o.trim())
@@ -91,6 +100,7 @@ export function createApp(): express.Express {
   app.use("/api/v1", apiKeysRouter);
   app.use("/api/v1", storeInviteRouter);
   app.use("/api/v1", reviewRouter);
+  app.use("/api/v1", websiteRouter);
 
   // Public tenant API — API-key auth only, isolated from /api/v1.
   app.use("/api/public", publicDocsRouter);

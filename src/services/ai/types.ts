@@ -19,6 +19,7 @@ export interface AiRuntimeConfig {
   whatsappEnabled: boolean;
   instagramEnabled: boolean;
   facebookEnabled: boolean;
+  websiteEnabled: boolean;
   providerBaseUrl: string;
   apiKey: string;
   model: string;

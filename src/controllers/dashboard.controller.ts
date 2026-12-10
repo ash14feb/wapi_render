@@ -6,6 +6,7 @@ interface UnreadCounts {
   whatsapp: number;
   instagram: number;
   facebook: number;
+  website: number;
   instagramComments: number;
   facebookComments: number;
   total: number;
@@ -58,7 +59,7 @@ async function commentUnreadCounts(tenantId: string): Promise<{ instagram: numbe
 }
 
 export async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
-  const [whatsapp, instagram, facebook, comments] = await Promise.all([
+  const [whatsapp, instagram, facebook, website, comments] = await Promise.all([
     prisma.message.count({
       where: { tenantId, direction: "INBOUND", status: "RECEIVED" },
     }),
@@ -70,17 +71,23 @@ export async function unreadCounts(tenantId: string): Promise<UnreadCounts> {
       where: { tenantId },
       _sum: { unreadCount: true },
     }),
+    prisma.websiteConversation
+      .aggregate({ where: { tenantId }, _sum: { unreadCount: true } })
+      // Website tables may not be migrated yet — badge must not break.
+      .catch(() => null),
     commentUnreadCounts(tenantId),
   ]);
   const ig = instagram._sum.unreadCount ?? 0;
   const fb = facebook._sum.unreadCount ?? 0;
+  const web = website?._sum.unreadCount ?? 0;
   return {
     whatsapp,
     instagram: ig,
     facebook: fb,
+    website: web,
     instagramComments: comments.instagram,
     facebookComments: comments.facebook,
-    total: whatsapp + ig + fb,
+    total: whatsapp + ig + fb + web,
   };
 }
 
@@ -145,6 +152,7 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     inviteContactsTotal,
     inviteContactsToday,
     unread,
+    aiUsage,
   ] = await Promise.all([
     prisma.message.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     prisma.message.count({ where: { tenantId, status: "DELIVERED", createdAt: { gte: startOfDay } } }),
@@ -177,6 +185,14 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     prisma.inviteContact.count({ where: { tenantId } }),
     prisma.inviteContact.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     unreadCounts(tenantId),
+    prisma.aiUsageLog
+      .aggregate({
+        where: { tenantId },
+        _count: { _all: true },
+        _sum: { promptTokens: true, completionTokens: true, totalTokens: true },
+      })
+      // Table may not be migrated yet — degrade to no AI stats rather than failing the whole dashboard.
+      .catch(() => null),
   ]);
 
   sendSuccess(res, {
@@ -198,6 +214,14 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
       count: reviewFeedback._count._all,
       averageRating: reviewFeedback._avg.rating,
     },
+    aiUsage: aiUsage
+      ? {
+          requests: aiUsage._count._all,
+          promptTokens: aiUsage._sum.promptTokens ?? 0,
+          completionTokens: aiUsage._sum.completionTokens ?? 0,
+          totalTokens: aiUsage._sum.totalTokens ?? 0,
+        }
+      : null,
     unread,
   });
 }

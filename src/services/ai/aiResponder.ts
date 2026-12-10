@@ -19,7 +19,7 @@ import {
 } from "./promptBuilder";
 import type { AiParsedReply, AiPolicyResult, AiRuntimeConfig } from "./types";
 
-export type AiChannel = "WHATSAPP" | "INSTAGRAM" | "FACEBOOK";
+export type AiChannel = "WHATSAPP" | "INSTAGRAM" | "FACEBOOK" | "WEBSITE";
 
 export interface AiInboundContext {
   tenantId: string;

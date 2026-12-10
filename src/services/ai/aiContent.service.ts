@@ -161,7 +161,7 @@ export async function getAiStats(tenantId: string) {
   };
 }
 
-export type AiStateChannel = "WHATSAPP" | "INSTAGRAM" | "FACEBOOK";
+export type AiStateChannel = "WHATSAPP" | "INSTAGRAM" | "FACEBOOK" | "WEBSITE";
 
 async function assertConversation(
   tenantId: string,

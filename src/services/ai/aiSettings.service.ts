@@ -30,6 +30,7 @@ export interface AiSettingsDto {
   whatsappEnabled: boolean;
   instagramEnabled: boolean;
   facebookEnabled: boolean;
+  websiteEnabled: boolean;
   providerBaseUrl: string;
   hasApiKey: boolean;
   apiKeyLast4: string | null;
@@ -60,6 +61,7 @@ const DEFAULTS: Omit<AiSettingsDto, "id" | "updatedAt" | "lastTestAt" | "lastTes
   whatsappEnabled: true,
   instagramEnabled: false,
   facebookEnabled: false,
+  websiteEnabled: false,
   providerBaseUrl: "https://api.openai.com/v1",
   hasApiKey: false,
   apiKeyLast4: null,
@@ -102,6 +104,7 @@ function toDto(row: {
   whatsappEnabled: boolean;
   instagramEnabled: boolean;
   facebookEnabled: boolean;
+  websiteEnabled: boolean;
   providerBaseUrl: string;
   encryptedApiKey: string | null;
   apiKeyLast4: string | null;
@@ -133,6 +136,7 @@ function toDto(row: {
     whatsappEnabled: row.whatsappEnabled,
     instagramEnabled: row.instagramEnabled,
     facebookEnabled: row.facebookEnabled,
+    websiteEnabled: row.websiteEnabled,
     providerBaseUrl: row.providerBaseUrl,
     hasApiKey: Boolean(row.encryptedApiKey),
     apiKeyLast4: row.apiKeyLast4,
@@ -184,6 +188,7 @@ export async function updateAiSettings(
   if (input.whatsappEnabled !== undefined) data.whatsappEnabled = input.whatsappEnabled;
   if (input.instagramEnabled !== undefined) data.instagramEnabled = input.instagramEnabled;
   if (input.facebookEnabled !== undefined) data.facebookEnabled = input.facebookEnabled;
+  if (input.websiteEnabled !== undefined) data.websiteEnabled = input.websiteEnabled;
   if (input.providerBaseUrl !== undefined) data.providerBaseUrl = input.providerBaseUrl.trim().replace(/\/+$/, "");
   if (input.model !== undefined) data.model = input.model.trim();
   if (input.temperature !== undefined) data.temperature = input.temperature;
@@ -259,6 +264,7 @@ export async function getRuntimeAiConfig(tenantId: string): Promise<AiRuntimeCon
     whatsappEnabled: row.whatsappEnabled,
     instagramEnabled: row.instagramEnabled,
     facebookEnabled: row.facebookEnabled,
+    websiteEnabled: row.websiteEnabled,
     providerBaseUrl: row.providerBaseUrl,
     apiKey,
     model: row.model,

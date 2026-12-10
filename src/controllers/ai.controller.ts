@@ -343,6 +343,38 @@ export async function updateInstagramConversationAiStateHandler(req: Request, re
   }
 }
 
+export async function getWebsiteConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  try {
+    sendSuccess(res, await getConversationAiState(req.auth.tenantId, req.params.id, "WEBSITE"));
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+export async function updateWebsiteConversationAiStateHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = aiConversationStateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "Invalid request body", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    sendSuccess(
+      res,
+      await updateConversationAiState(req.auth.tenantId, req.params.id, parsed.data, "WEBSITE"),
+    );
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
 export async function getFacebookConversationAiStateHandler(req: Request, res: Response): Promise<void> {
   if (!requireAuth(req)) {
     sendError(res, "UNAUTHORIZED", "Authentication required", 401);

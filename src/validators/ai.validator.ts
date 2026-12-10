@@ -29,6 +29,7 @@ export const updateAiSettingsSchema = z.object({
   whatsappEnabled: z.boolean().optional(),
   instagramEnabled: z.boolean().optional(),
   facebookEnabled: z.boolean().optional(),
+  websiteEnabled: z.boolean().optional(),
   providerBaseUrl: z.string().url().max(500).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
   clearApiKey: z.boolean().optional(),

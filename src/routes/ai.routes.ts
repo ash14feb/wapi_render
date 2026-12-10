@@ -22,6 +22,8 @@ import {
   updateInstagramConversationAiStateHandler,
   updateKnowledgeHandler,
   updateOfferHandler,
+  getWebsiteConversationAiStateHandler,
+  updateWebsiteConversationAiStateHandler,
 } from "../controllers/ai.controller";
 import { authenticate } from "../middleware/auth";
 import { requireRole } from "../middleware/requireRole";
@@ -57,3 +59,6 @@ aiRouter.put("/ai/instagram/conversations/:id/state", authenticate, updateInstag
 
 aiRouter.get("/ai/facebook/conversations/:id/state", authenticate, getFacebookConversationAiStateHandler);
 aiRouter.put("/ai/facebook/conversations/:id/state", authenticate, updateFacebookConversationAiStateHandler);
+
+aiRouter.get("/ai/website/conversations/:id/state", authenticate, getWebsiteConversationAiStateHandler);
+aiRouter.put("/ai/website/conversations/:id/state", authenticate, updateWebsiteConversationAiStateHandler);
