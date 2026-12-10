@@ -62,6 +62,7 @@ export function isOriginAllowed(origin: string, allowedOrigins: string): boolean
 
 export interface WebsiteChannelInput {
   name: string;
+  agentName?: string | null;
   allowedOrigins: string;
   welcomeMessage?: string | null;
   primaryColor?: string;
@@ -87,6 +88,7 @@ export async function listChannels(tenantId: string) {
   return channels.map((c) => ({
     id: c.id,
     name: c.name,
+    agentName: c.agentName,
     siteKey: c.siteKey,
     allowedOrigins: parseOrigins(c.allowedOrigins),
     welcomeMessage: c.welcomeMessage,
@@ -103,6 +105,7 @@ export async function createChannel(tenantId: string, userId: string, input: Web
     data: {
       tenantId,
       name: input.name.trim(),
+      agentName: input.agentName?.trim() || null,
       siteKey: generateSiteKey(),
       allowedOrigins: parseOrigins(input.allowedOrigins).join("\n"),
       welcomeMessage: input.welcomeMessage?.trim() || null,
@@ -136,6 +139,7 @@ export async function updateChannel(
 
   const data: Record<string, unknown> = {};
   if (input.name !== undefined) data.name = input.name.trim();
+  if (input.agentName !== undefined) data.agentName = input.agentName?.trim() || null;
   if (input.allowedOrigins !== undefined) data.allowedOrigins = parseOrigins(input.allowedOrigins).join("\n");
   if (input.welcomeMessage !== undefined) data.welcomeMessage = input.welcomeMessage?.trim() || null;
   if (input.primaryColor !== undefined) data.primaryColor = input.primaryColor;
@@ -155,6 +159,7 @@ async function requirePublicChannel(siteKey: string) {
       id: true,
       tenantId: true,
       name: true,
+      agentName: true,
       welcomeMessage: true,
       primaryColor: true,
       enabled: true,
@@ -171,6 +176,7 @@ export async function getWidgetConfig(siteKey: string) {
   const channel = await requirePublicChannel(siteKey);
   return {
     name: channel.name,
+    agentName: channel.agentName,
     welcomeMessage: channel.welcomeMessage,
     primaryColor: channel.primaryColor,
   };

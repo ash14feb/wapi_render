@@ -1009,6 +1009,8 @@ model WebsiteChannel {
   id             String   @id @default(cuid())
   tenantId       String   @map("tenant_id")
   name           String
+  /// Human-facing agent name shown in the widget header.
+  agentName      String?  @map("agent_name") @db.VarChar(80)
   /// Public, non-secret identifier embedded in the widget snippet.
   siteKey        String   @unique @map("site_key")
   /// Newline/comma separated list of origins allowed to call the widget API.

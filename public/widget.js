@@ -84,15 +84,15 @@
     ".bubble:hover{transform:translateY(-2px)}",
     ".panel{position:fixed;right:20px;bottom:20px;width:360px;max-width:calc(100vw - 24px);height:520px;max-height:calc(100vh - 40px);border-radius:18px;overflow:hidden;display:none;flex-direction:column;background:#fff;box-shadow:0 24px 60px rgba(15,23,42,.32)}",
     ".panel.open{display:flex}",
-    ".head{display:flex;align-items:center;gap:10px;padding:16px 18px;color:#fff;flex:0 0 auto}",
+    ".head{display:flex;align-items:center;gap:10px;padding:16px 18px;color:var(--ul-accent-text,#fff);flex:0 0 auto}",
     ".head-dot{width:34px;height:34px;border-radius:10px;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}",
     ".head-title{font-size:15px;font-weight:700;line-height:1.2}",
     ".head-sub{font-size:11px;opacity:.85;margin-top:2px}",
-    ".close{margin-left:auto;background:transparent;border:none;color:#fff;cursor:pointer;font-size:20px;line-height:1;padding:4px 6px;border-radius:8px}",
+    ".close{margin-left:auto;background:transparent;border:none;color:var(--ul-accent-text,#fff);cursor:pointer;font-size:20px;line-height:1;padding:4px 6px;border-radius:8px}",
     ".close:hover{background:rgba(255,255,255,.16)}",
     ".log{flex:1 1 auto;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:8px;background:#f7f8fa}",
     ".msg{max-width:82%;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.4;white-space:pre-wrap;word-break:break-word;color:#0f172a;background:#fff;border:1px solid #e6e9ef;align-self:flex-start;border-bottom-left-radius:5px}",
-    ".msg.me{align-self:flex-end;color:#fff;border:none;border-bottom-left-radius:14px;border-bottom-right-radius:5px}",
+    ".msg.me{align-self:flex-end;background:var(--ul-accent,#128c7e);color:var(--ul-accent-text,#fff);border:none;border-bottom-left-radius:14px;border-bottom-right-radius:5px}",
     ".hint{font-size:12px;color:#7b8494;text-align:center;padding:2px 8px}",
     ".err{font-size:12px;color:#b42318;text-align:center;padding:2px 8px}",
     ".form{display:flex;gap:8px;padding:12px;background:#fff;border-top:1px solid #eceef2;flex:0 0 auto}",
@@ -136,11 +136,29 @@
   var sending = false;
   var welcomed = false;
 
+  function contrastText(color) {
+    var match = /^#([0-9a-f]{6})$/i.exec(color || "");
+    if (!match) return "#ffffff";
+    var value = parseInt(match[1], 16);
+    var r = (value >> 16) & 255;
+    var g = (value >> 8) & 255;
+    var b = value & 255;
+    var luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance > 0.6 ? "#111827" : "#ffffff";
+  }
+
   function setColor(color) {
+    var text = contrastText(color);
+    host.style.setProperty("--ul-accent", color);
+    host.style.setProperty("--ul-accent-text", text);
     bubble.style.background = color;
-    head.style.background = "linear-gradient(135deg, " + color + " 0%, rgba(15,23,42,.18) 160%)";
+    head.style.background = color;
     sendBtn.style.background = color;
-    head.style.backgroundColor = color;
+    sendBtn.style.color = text;
+    var icon = bubble.querySelector("svg");
+    if (icon) {
+      icon.setAttribute("stroke", text);
+    }
   }
 
   function appendMessage(m) {
@@ -268,7 +286,7 @@
   request("/api/public/widget/config")
     .then(function (config) {
       setColor(config.primaryColor || "#19b89a");
-      headTitle.textContent = config.name || "Chat with us";
+      headTitle.textContent = config.agentName || config.name || "Chat with us";
     })
     .catch(function (err) {
       /* Channel disabled, wrong origins, or wrong script URL: stay hidden. */

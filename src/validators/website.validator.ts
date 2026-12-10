@@ -4,6 +4,7 @@ const colorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a hex color like 
 
 export const websiteChannelCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
+  agentName: z.string().trim().max(80).nullable().optional(),
   allowedOrigins: z.string().trim().min(1).max(4000),
   welcomeMessage: z.string().max(2000).nullable().optional(),
   primaryColor: colorSchema.optional(),
