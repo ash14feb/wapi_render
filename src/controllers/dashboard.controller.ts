@@ -12,7 +12,19 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
 
-  const [messagesToday, deliveredToday, openConversations, totalCampaigns, account] = await Promise.all([
+  const [
+    messagesToday,
+    deliveredToday,
+    openConversations,
+    totalCampaigns,
+    account,
+    whatsappMessages,
+    instagramMessages,
+    instagramComments,
+    facebookMessages,
+    facebookComments,
+    googleReviews,
+  ] = await Promise.all([
     prisma.message.count({ where: { tenantId, createdAt: { gte: startOfDay } } }),
     prisma.message.count({ where: { tenantId, status: "DELIVERED", createdAt: { gte: startOfDay } } }),
     prisma.conversation.count({ where: { tenantId, status: "OPEN" } }),
@@ -30,6 +42,12 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
         createdAt: true,
       },
     }),
+    prisma.message.count({ where: { tenantId } }),
+    prisma.instagramMessage.count({ where: { tenantId } }),
+    prisma.instagramComment.count({ where: { tenantId } }),
+    prisma.facebookMessage.count({ where: { tenantId } }),
+    prisma.facebookComment.count({ where: { tenantId } }),
+    prisma.googleReview.count({ where: { tenantId } }),
   ]);
 
   sendSuccess(res, {
@@ -40,5 +58,11 @@ export async function dashboardSummaryHandler(req: Request, res: Response): Prom
     whatsapp: account
       ? { ...account, connected: account.status === "ACTIVE" }
       : null,
+    platforms: {
+      whatsapp: { messages: whatsappMessages, comments: 0 },
+      instagram: { messages: instagramMessages, comments: instagramComments },
+      facebook: { messages: facebookMessages, comments: facebookComments },
+      googleReviews,
+    },
   });
 }

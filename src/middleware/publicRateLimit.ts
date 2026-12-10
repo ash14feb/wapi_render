@@ -12,3 +12,15 @@ export const publicApiRateLimiter = rateLimit({
     sendError(res, "RATE_LIMITED", "Too many requests for this API key. Retry shortly.", 429);
   },
 });
+
+/** Anonymous store-invite QR form: per-IP budget for reads and submissions. */
+export const publicInviteRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ""),
+  handler: (_req, res) => {
+    sendError(res, "RATE_LIMITED", "Too many requests. Please wait a minute and try again.", 429);
+  },
+});

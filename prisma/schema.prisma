@@ -52,6 +52,8 @@ model Tenant {
   facebookMessages   FacebookMessage[]
   facebookComments   FacebookComment[]
   facebookPosts      FacebookPost[]
+  storeInvites       StoreInvite[]
+  inviteContacts     InviteContact[]
 
   @@map("tenants")
 }
@@ -860,4 +862,45 @@ model AiResponseLog {
   @@index([tenantId, createdAt])
   @@index([conversationId])
   @@map("ai_response_logs")
+}
+
+/// Store invite QR code: a public form where walk-in customers leave their
+/// name and phone number, optionally triggering a WhatsApp template invite.
+model StoreInvite {
+  id               String   @id @default(cuid())
+  tenantId         String   @map("tenant_id")
+  name             String
+  slug             String   @unique
+  welcomeMessage   String?  @map("welcome_message") @db.Text
+  sendTemplate     Boolean  @default(false) @map("send_template")
+  templateName     String?  @map("template_name")
+  templateLanguage String?  @map("template_language")
+  status           String   @default("ACTIVE")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contacts InviteContact[]
+
+  @@index([tenantId, createdAt])
+  @@map("store_invites")
+}
+
+model InviteContact {
+  id            String    @id @default(cuid())
+  tenantId      String    @map("tenant_id")
+  storeInviteId String    @map("store_invite_id")
+  name          String
+  phoneNumber   String    @map("phone_number")
+  status        String    @default("RECEIVED")
+  errorMessage  String?   @map("error_message") @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at")
+  sentAt        DateTime? @map("sent_at")
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invite  StoreInvite @relation(fields: [storeInviteId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([storeInviteId, createdAt])
+  @@map("invite_contacts")
 }

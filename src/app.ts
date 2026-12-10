@@ -20,6 +20,7 @@ import { facebookRouter } from "./routes/facebook.routes";
 import { flowsRouter } from "./routes/flows.routes";
 import { aiRouter } from "./routes/ai.routes";
 import { apiKeysRouter } from "./routes/apiKeys.routes";
+import { storeInviteRouter } from "./routes/storeInvite.routes";
 import { publicRouter } from "./routes/public.routes";
 import { publicDocsRouter } from "./routes/publicDocs.routes";
 import { internalRouter } from "./routes/internal.routes";
@@ -84,6 +85,7 @@ export function createApp(): express.Express {
   app.use("/api/v1", flowsRouter);
   app.use("/api/v1", aiRouter);
   app.use("/api/v1", apiKeysRouter);
+  app.use("/api/v1", storeInviteRouter);
 
   // Public tenant API — API-key auth only, isolated from /api/v1.
   app.use("/api/public", publicDocsRouter);
