@@ -4,6 +4,7 @@ import { decryptToken, encryptToken } from "../../utils/crypto";
 import {
   buildInstagramLoginUrl,
   exchangeSignupCode,
+  fetchInstagramMediaInfo,
   fetchInstagramProfile,
   INSTAGRAM_MESSAGING_FIELDS,
   listAssignedInstagramAccounts,
@@ -279,6 +280,17 @@ export async function listConversations(
   return rows.map(toConversationView);
 }
 
+export interface InstagramMediaView {
+  id: string;
+  caption: string | null;
+  mediaType: string | null;
+  mediaProductType: string | null;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  permalink: string | null;
+  fetchedAt: Date;
+}
+
 export interface InstagramCommentView {
   id: string;
   igCommentId: string;
@@ -292,6 +304,127 @@ export interface InstagramCommentView {
   commentedAt: Date | null;
   createdAt: Date;
   account: { igUserId: string; username: string | null; name: string | null; profilePicUrl: string | null };
+  media: InstagramMediaView | null;
+}
+
+interface InstagramMediaRow {
+  mediaId: string;
+  caption: string | null;
+  mediaType: string | null;
+  mediaProductType: string | null;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  permalink: string | null;
+  fetchedAt: Date;
+}
+
+/** Failed lookups are retried after this window instead of on every poll. */
+const MEDIA_RETRY_MS = 6 * 60 * 60 * 1000;
+const MEDIA_BACKFILL_LIMIT = 8;
+
+function toMediaView(row: InstagramMediaRow): InstagramMediaView {
+  return {
+    id: row.mediaId,
+    caption: row.caption,
+    mediaType: row.mediaType,
+    mediaProductType: row.mediaProductType,
+    mediaUrl: row.mediaUrl,
+    thumbnailUrl: row.thumbnailUrl,
+    permalink: row.permalink,
+    fetchedAt: row.fetchedAt,
+  };
+}
+
+function mediaHasData(
+  row: Pick<InstagramMediaRow, "caption" | "mediaUrl" | "thumbnailUrl" | "permalink">,
+): boolean {
+  return Boolean(row.caption || row.mediaUrl || row.thumbnailUrl || row.permalink);
+}
+
+async function tenantAccessToken(tenantId: string): Promise<string | null> {
+  const connection = await prisma.instagramConnection.findUnique({ where: { tenantId } });
+  if (!connection || connection.status !== "ACTIVE") return null;
+  try {
+    return decryptToken(connection.encryptedAccessToken);
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch and cache one post's metadata; failures are negative-cached for MEDIA_RETRY_MS. */
+async function ensureMediaMetadata(
+  tenantId: string,
+  mediaId: string,
+  accessToken: string,
+): Promise<InstagramMediaView> {
+  const existing = await prisma.instagramMedia.findUnique({
+    where: { tenantId_mediaId: { tenantId, mediaId } },
+  });
+  if (existing && (mediaHasData(existing) || Date.now() - existing.fetchedAt.getTime() < MEDIA_RETRY_MS)) {
+    return toMediaView(existing);
+  }
+
+  const info = await fetchInstagramMediaInfo({
+    mediaId,
+    accessToken,
+    graphVersion: config.meta.instagramGraphVersion,
+  });
+  const data = {
+    caption: info?.caption ?? null,
+    mediaType: info?.mediaType ?? null,
+    mediaProductType: info?.mediaProductType ?? null,
+    mediaUrl: info?.mediaUrl ?? null,
+    thumbnailUrl: info?.thumbnailUrl ?? null,
+    permalink: info?.permalink ?? null,
+    fetchedAt: new Date(),
+  };
+  const row = await prisma.instagramMedia.upsert({
+    where: { tenantId_mediaId: { tenantId, mediaId } },
+    create: { tenantId, mediaId, ...data },
+    update: data,
+  });
+  return toMediaView(row);
+}
+
+/**
+ * Resolve post metadata for a comment list, backfilling at most a few missing
+ * posts per request so a cold inbox fills in over successive polls.
+ */
+async function mediaForComments(
+  tenantId: string,
+  mediaIds: string[],
+): Promise<Map<string, InstagramMediaView>> {
+  const map = new Map<string, InstagramMediaView>();
+  const unique = [...new Set(mediaIds)];
+  if (unique.length === 0) return map;
+
+  const cached = await prisma.instagramMedia.findMany({
+    where: { tenantId, mediaId: { in: unique } },
+  });
+  const freshNegative = new Set<string>();
+  const now = Date.now();
+  for (const row of cached) {
+    if (mediaHasData(row)) map.set(row.mediaId, toMediaView(row));
+    else if (now - row.fetchedAt.getTime() < MEDIA_RETRY_MS) freshNegative.add(row.mediaId);
+  }
+
+  const missing = unique
+    .filter((mediaId) => !map.has(mediaId) && !freshNegative.has(mediaId))
+    .slice(0, MEDIA_BACKFILL_LIMIT);
+  if (missing.length === 0) return map;
+
+  const accessToken = await tenantAccessToken(tenantId);
+  if (!accessToken) return map;
+
+  const results = await Promise.allSettled(
+    missing.map((mediaId) => ensureMediaMetadata(tenantId, mediaId, accessToken)),
+  );
+  for (const result of results) {
+    if (result.status === "fulfilled" && mediaHasData(result.value)) {
+      map.set(result.value.id, result.value);
+    }
+  }
+  return map;
 }
 
 export async function listComments(
@@ -311,6 +444,10 @@ export async function listComments(
       account: { select: { igUserId: true, username: true, name: true, profilePicUrl: true } },
     },
   });
+  const mediaByMediaId = await mediaForComments(
+    tenantId,
+    rows.map((row) => row.mediaId).filter((mediaId): mediaId is string => Boolean(mediaId)),
+  );
   return rows.map((row) => ({
     id: row.id,
     igCommentId: row.igCommentId,
@@ -324,6 +461,7 @@ export async function listComments(
     commentedAt: row.commentedAt,
     createdAt: row.createdAt,
     account: row.account,
+    media: row.mediaId ? mediaByMediaId.get(row.mediaId) ?? null : null,
   }));
 }
 
@@ -573,7 +711,7 @@ export async function processInstagramWebhook(payload: unknown): Promise<{ appli
 
     const changes = Array.isArray(entry.changes) ? (entry.changes as Array<Record<string, any>>) : [];
     for (const change of changes) {
-      applied += await handleCommentChange(account, entry, change);
+      applied += await handleCommentChange(account, entry, change, accessToken);
     }
   }
 
@@ -598,6 +736,7 @@ async function handleCommentChange(
   account: AccountForWebhook,
   entry: Record<string, unknown>,
   change: Record<string, any>,
+  accessToken: string,
 ): Promise<number> {
   const field = String(change?.field ?? "");
   if (field !== "comments" && field !== "live_comments") return 0;
@@ -642,6 +781,9 @@ async function handleCommentChange(
         create: { tenantId: account.tenantId, igCommentId, ...data },
         update: data,
       });
+      if (data.mediaId && accessToken) {
+        await ensureMediaMetadata(account.tenantId, data.mediaId, accessToken).catch(() => undefined);
+      }
     }
 
     await prisma.webhookEvent

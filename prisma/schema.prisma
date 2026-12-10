@@ -45,6 +45,7 @@ model Tenant {
   instagramConversations InstagramConversation[]
   instagramMessages  InstagramMessage[]
   instagramComments  InstagramComment[]
+  instagramMedia     InstagramMedia[]
 
   @@map("tenants")
 }
@@ -665,6 +666,31 @@ model InstagramComment {
   @@index([tenantId, mediaId])
   @@index([instagramAccountId, mediaId])
   @@map("instagram_comments")
+}
+
+/// Cached post metadata (caption, thumbnail, permalink) for comment media so
+/// the comments inbox can show which post was commented on without a Graph API
+/// call on every render. Failed lookups are recorded with null fields and
+/// retried after a short TTL.
+model InstagramMedia {
+  id               String   @id @default(cuid())
+  tenantId         String   @map("tenant_id")
+  mediaId          String   @map("media_id")
+  caption          String?  @db.Text
+  mediaType        String?  @map("media_type")
+  mediaProductType String?  @map("media_product_type")
+  mediaUrl         String?  @map("media_url") @db.Text
+  thumbnailUrl     String?  @map("thumbnail_url") @db.Text
+  permalink        String?  @db.Text
+  fetchedAt        DateTime @default(now()) @map("fetched_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, mediaId])
+  @@index([tenantId])
+  @@map("instagram_media")
 }
 
 model AiResponseLog {

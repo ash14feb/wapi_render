@@ -926,6 +926,55 @@ export async function fetchInstagramProfile(
   }
 }
 
+export interface InstagramMediaInfo {
+  id: string;
+  caption?: string;
+  mediaType?: string;
+  mediaProductType?: string;
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  permalink?: string;
+}
+
+/**
+ * Best-effort post/Reel metadata for the comments inbox. Resolves null on any
+ * failure (revoked token, deleted post, missing permission) — never fatal.
+ */
+export async function fetchInstagramMediaInfo(
+  params: { mediaId: string; accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<InstagramMediaInfo | null> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.mediaId)}` +
+    `?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink`;
+  try {
+    const res = await fetchFn(url, { headers: { Authorization: `Bearer ${params.accessToken}` } });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      id?: string;
+      caption?: string;
+      media_type?: string;
+      media_product_type?: string;
+      media_url?: string;
+      thumbnail_url?: string;
+      permalink?: string;
+    } | null;
+    if (!data?.id) return null;
+    return {
+      id: String(data.id),
+      caption: data.caption,
+      mediaType: data.media_type,
+      mediaProductType: data.media_product_type,
+      mediaUrl: data.media_url,
+      thumbnailUrl: data.thumbnail_url,
+      permalink: data.permalink,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const INSTAGRAM_MESSAGING_FIELDS =
   "messages,message_reactions,messaging_postbacks,messaging_referral,messaging_seen";
 export const INSTAGRAM_DEFAULT_FIELDS = `${INSTAGRAM_MESSAGING_FIELDS},comments`;
