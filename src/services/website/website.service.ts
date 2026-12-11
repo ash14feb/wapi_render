@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../../config/prisma";
 import { publish, toEventMessage } from "../realtime";
+import { notifyInboundMessage } from "../mobile/push.service";
 
 export class WebsiteServiceError extends Error {
   code: string;
@@ -295,6 +296,13 @@ export async function sendVisitorMessage(params: {
     type: "message.created",
     conversationId: conversation.id,
     message: toEventMessage({ ...message, messageTimestamp: createdAt }),
+  });
+  notifyInboundMessage(channel.tenantId, {
+    channel: "WEBSITE",
+    conversationId: conversation.id,
+    messageId: message.id,
+    title: channel.name,
+    body: params.text,
   });
   return {
     message: toWidgetMessage(message),

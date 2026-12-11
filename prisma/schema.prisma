@@ -61,6 +61,7 @@ model Tenant {
   websiteChannels    WebsiteChannel[]
   websiteConversations WebsiteConversation[]
   websiteMessages    WebsiteMessage[]
+  mobileDevices      MobileDevice[]
 
   @@map("tenants")
 }
@@ -1070,4 +1071,22 @@ model WebsiteMessage {
   @@index([conversationId, createdAt])
   @@index([tenantId, createdAt])
   @@map("website_messages")
+}
+
+/// FCM registration token for the UnifyLead mobile app. Tokens are device
+/// scoped and reused across logins; a token can only belong to one tenant.
+model MobileDevice {
+  id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id")
+  userId     String?  @map("user_id")
+  token      String   @unique @db.VarChar(512)
+  platform   String   @default("android") @db.VarChar(16)
+  appVersion String?  @map("app_version") @db.VarChar(32)
+  createdAt  DateTime @default(now()) @map("created_at")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("mobile_devices")
 }

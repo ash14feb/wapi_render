@@ -1,6 +1,7 @@
 import { prisma } from "../../config/prisma";
 import { webhookPayloadSchema } from "../../validators/webhook.validator";
 import { publish, toEventMessage } from "../realtime";
+import { notifyInboundMessage } from "../mobile/push.service";
 import { summarizeFlowResponse } from "../../utils/flowBuilder";
 import { handleInboundAutomation } from "./automation";
 import { clearOptOut, isOptOutRequest, isOptedOut, markOptedOut, splitTags, OPTED_OUT_TAG } from "./optOut";
@@ -219,6 +220,14 @@ export async function processWebhookEvent(input: {
           type: "message.created",
           conversationId: conversation.id,
           message: toEventMessage(created),
+        });
+
+        notifyInboundMessage(tenantId, {
+          channel: "WHATSAPP",
+          conversationId: conversation.id,
+          messageId: created.id,
+          title: contact.profileName || contact.name || phone,
+          body: inboundText ?? `[${(m.type ?? "message").toLowerCase()}]`,
         });
 
         const nfm = (m as { interactive?: { nfm_reply?: { response_json?: string } } }).interactive?.nfm_reply;

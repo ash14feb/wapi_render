@@ -26,6 +26,7 @@ import { publicRouter } from "./routes/public.routes";
 import { publicDocsRouter } from "./routes/publicDocs.routes";
 import { internalRouter } from "./routes/internal.routes";
 import { websiteRouter, widgetRouter } from "./routes/website.routes";
+import { mobileRouter } from "./routes/mobile.routes";
 import { widgetCors } from "./middleware/widgetCors";
 import { widgetScriptHandler } from "./controllers/website.controller";
 import { errorHandler } from "./middleware/errorHandler";
@@ -104,6 +105,7 @@ export function createApp(): express.Express {
   app.use("/api/v1", storeInviteRouter);
   app.use("/api/v1", reviewRouter);
   app.use("/api/v1", websiteRouter);
+  app.use("/api/v1", mobileRouter);
 
   // Public tenant API — API-key auth only, isolated from /api/v1.
   app.use("/api/public", publicDocsRouter);

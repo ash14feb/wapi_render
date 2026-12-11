@@ -15,6 +15,7 @@ import {
   subscribeFacebookPage,
   unsubscribeFacebookPage,
 } from "../meta/meta-client";
+import { notifyInboundMessage, notifyNewComment } from "../mobile/push.service";
 
 export class FacebookServiceError extends Error {
   code: string;
@@ -975,6 +976,16 @@ async function handleMessagingEvent(
     await prisma.facebookConversation
       .update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } })
       .catch(() => undefined);
+    notifyInboundMessage(page.tenantId, {
+      channel: "FACEBOOK",
+      conversationId: conversation.id,
+      ...(createdId ? { messageId: createdId } : {}),
+      title:
+        conversation.name ||
+        [conversation.firstName, conversation.lastName].filter(Boolean).join(" ") ||
+        "Facebook",
+      body: text ?? preview ?? "New message",
+    });
     if (createdId && text && text.trim()) {
       try {
         const fullName = [conversation.firstName, conversation.lastName].filter(Boolean).join(" ");
@@ -1073,11 +1084,23 @@ async function handleFeedChange(
       status: "ACTIVE",
       commentedAt: toDate(value.created_time) ?? toDate(entry?.time),
     };
+    const existingComment = await prisma.facebookComment.findUnique({
+      where: { tenantId_fbCommentId: { tenantId: page.tenantId, fbCommentId } },
+      select: { id: true },
+    });
     await prisma.facebookComment.upsert({
       where: { tenantId_fbCommentId: { tenantId: page.tenantId, fbCommentId } },
       create: { tenantId: page.tenantId, fbCommentId, ...data },
       update: data,
     });
+    if (!existingComment) {
+      notifyNewComment(page.tenantId, {
+        channel: "FACEBOOK_COMMENT",
+        commentId: fbCommentId,
+        title: fromName || page.name || "Facebook",
+        body: data.text ?? "New comment",
+      });
+    }
     if (data.postId && pageToken) {
       await ensurePostMetadata(page.tenantId, data.postId, pageToken).catch(() => undefined);
     }

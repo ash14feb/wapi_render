@@ -11,6 +11,7 @@ import {
   subscribeInstagramAccount,
   unsubscribeInstagramAccount,
 } from "../meta/meta-client";
+import { notifyInboundMessage, notifyNewComment } from "../mobile/push.service";
 
 export class InstagramServiceError extends Error {
   code: string;
@@ -802,11 +803,23 @@ async function handleCommentChange(
         status: "ACTIVE",
         commentedAt: toDate(value.timestamp) ?? toDate(entry?.time),
       };
+      const existingComment = await prisma.instagramComment.findUnique({
+        where: { tenantId_igCommentId: { tenantId: account.tenantId, igCommentId } },
+        select: { id: true },
+      });
       await prisma.instagramComment.upsert({
         where: { tenantId_igCommentId: { tenantId: account.tenantId, igCommentId } },
         create: { tenantId: account.tenantId, igCommentId, ...data },
         update: data,
       });
+      if (!existingComment) {
+        notifyNewComment(account.tenantId, {
+          channel: "INSTAGRAM_COMMENT",
+          commentId: igCommentId,
+          title: from.username ? `@${from.username}` : account.username ? `@${account.username}` : "Instagram",
+          body: data.text ?? "New comment",
+        });
+      }
       if (data.mediaId && accessToken) {
         await ensureMediaMetadata(account.tenantId, data.mediaId, accessToken).catch(() => undefined);
       }
@@ -976,6 +989,13 @@ async function handleMessagingEvent(
     await prisma.instagramConversation
       .update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } })
       .catch(() => undefined);
+    notifyInboundMessage(account.tenantId, {
+      channel: "INSTAGRAM",
+      conversationId: conversation.id,
+      ...(createdId ? { messageId: createdId } : {}),
+      title: conversation.name ?? (conversation.username ? `@${conversation.username}` : "Instagram"),
+      body: text ?? preview ?? "New message",
+    });
     if (createdId && text && text.trim()) {
       try {
         onInbound?.({
