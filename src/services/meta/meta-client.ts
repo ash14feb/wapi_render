@@ -1369,3 +1369,137 @@ export async function replyToFacebookComment(
   if (!data?.id) throw new MetaApiError("Facebook did not return a comment id", 502, data);
   return String(data.id);
 }
+
+// ---------- Social publishing (Instagram + Facebook Pages) ----------
+
+export interface InstagramContainerParams {
+  igUserId: string;
+  accessToken: string;
+  graphVersion: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  caption?: string;
+  isReel?: boolean;
+}
+
+/** POST /{ig-user-id}/media — creates an image or Reels container. */
+export async function createInstagramMediaContainer(
+  params: InstagramContainerParams,
+  fetchFn: FetchFn = fetch,
+): Promise<{ id: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.igUserId)}/media`;
+  const body: Record<string, unknown> = {};
+  if (params.isReel) {
+    body.media_type = "REELS";
+    body.video_url = params.videoUrl;
+    body.share_to_feed = true;
+  } else {
+    body.image_url = params.imageUrl;
+  }
+  if (params.caption) body.caption = params.caption;
+  if (params.isReel && !params.videoUrl) throw new MetaApiError("Reel video URL is required", 400);
+  if (!params.isReel && !params.imageUrl) throw new MetaApiError("Image URL is required", 400);
+
+  const data = (await graphWrite(url, params.accessToken, body, fetchFn)) as { id?: string } | null;
+  if (!data?.id) throw new MetaApiError("Instagram did not return a container id", 502, data);
+  return { id: String(data.id) };
+}
+
+/** GET /{container-id}?fields=status_code,status — container processing state. */
+export async function getInstagramContainerStatus(
+  params: { containerId: string; accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ statusCode: string; rawStatus?: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url =
+    `https://graph.facebook.com/${version}/${encodeURIComponent(params.containerId)}` +
+    `?fields=status_code,status`;
+  const data = (await graphRead(url, params.accessToken, fetchFn)) as
+    | { status_code?: string; status?: string }
+    | null;
+  return {
+    statusCode: String(data?.status_code ?? "").toUpperCase(),
+    rawStatus: data?.status,
+  };
+}
+
+/** POST /{ig-user-id}/media_publish — publishes a finished container. */
+export async function publishInstagramContainer(
+  params: { igUserId: string; containerId: string; accessToken: string; graphVersion: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ id: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.igUserId)}/media_publish`;
+  const data = (await graphWrite(
+    url,
+    params.accessToken,
+    { creation_id: params.containerId },
+    fetchFn,
+  )) as { id?: string } | null;
+  if (!data?.id) throw new MetaApiError("Instagram did not return a media id", 502, data);
+  return { id: String(data.id) };
+}
+
+/** POST /{page-id}/feed — text and/or link post. */
+export async function createFacebookFeedPost(
+  params: {
+    pageId: string;
+    pageAccessToken: string;
+    graphVersion: string;
+    message?: string;
+    link?: string;
+  },
+  fetchFn: FetchFn = fetch,
+): Promise<{ id: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/feed`;
+  const body: Record<string, unknown> = {};
+  if (params.message) body.message = params.message;
+  if (params.link) body.link = params.link;
+  const data = (await graphWrite(url, params.pageAccessToken, body, fetchFn)) as { id?: string } | null;
+  if (!data?.id) throw new MetaApiError("Facebook did not return a post id", 502, data);
+  return { id: String(data.id) };
+}
+
+/** POST /{page-id}/photos — publishes a photo from a public URL. */
+export async function createFacebookPhotoPost(
+  params: {
+    pageId: string;
+    pageAccessToken: string;
+    graphVersion: string;
+    url: string;
+    caption?: string;
+  },
+  fetchFn: FetchFn = fetch,
+): Promise<{ id: string; postId?: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/photos`;
+  const body: Record<string, unknown> = { url: params.url, published: true };
+  if (params.caption) body.caption = params.caption;
+  const data = (await graphWrite(url, params.pageAccessToken, body, fetchFn)) as
+    | { id?: string; post_id?: string }
+    | null;
+  if (!data?.id) throw new MetaApiError("Facebook did not return a photo id", 502, data);
+  return { id: String(data.id), postId: data.post_id ? String(data.post_id) : undefined };
+}
+
+/** POST /{page-id}/videos — publishes a video from a public URL. */
+export async function createFacebookVideoPost(
+  params: {
+    pageId: string;
+    pageAccessToken: string;
+    graphVersion: string;
+    fileUrl: string;
+    description?: string;
+  },
+  fetchFn: FetchFn = fetch,
+): Promise<{ id: string }> {
+  const version = sanitizeVersion(params.graphVersion);
+  const url = `https://graph.facebook.com/${version}/${encodeURIComponent(params.pageId)}/videos`;
+  const body: Record<string, unknown> = { file_url: params.fileUrl };
+  if (params.description) body.description = params.description;
+  const data = (await graphWrite(url, params.pageAccessToken, body, fetchFn)) as { id?: string } | null;
+  if (!data?.id) throw new MetaApiError("Facebook did not return a video id", 502, data);
+  return { id: String(data.id) };
+}

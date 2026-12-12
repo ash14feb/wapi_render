@@ -47,8 +47,14 @@ function fail(res: Response, err: unknown): void {
   );
 }
 
-function goToIntegrations(res: Response, params: string): void {
-  res.redirect(`${primaryFrontendUrl()}/integrations?${params}`);
+const RETURN_PATHS = new Set(["/integrations", "/social"]);
+
+function resolveReturnTo(raw: unknown): string {
+  return typeof raw === "string" && RETURN_PATHS.has(raw) ? raw : "/integrations";
+}
+
+function goToFrontend(res: Response, path: string, params: string): void {
+  res.redirect(`${primaryFrontendUrl()}${resolveReturnTo(path)}?${params}`);
 }
 
 /** GET /api/v1/webhooks/facebook — Meta challenge verification (same VERIFY_TOKEN). */
@@ -142,8 +148,9 @@ export function facebookConnect(req: Request, res: Response): void {
     );
     return;
   }
+  const returnTo = resolveReturnTo(req.body?.returnTo);
   const state = jwt.sign(
-    { tenantId: tid, userId: req.auth?.userId, purpose: "facebook_connect" },
+    { tenantId: tid, userId: req.auth?.userId, purpose: "facebook_connect", returnTo },
     stateSecret(),
     { expiresIn: "10m" },
   );
@@ -155,7 +162,7 @@ export async function facebookCallback(req: Request, res: Response): Promise<voi
   const q = req.query as Record<string, string | undefined>;
   if (q.error) {
     const reason = q.error_description ?? q.error_reason ?? q.error;
-    goToIntegrations(res, `facebook=error&reason=${encodeURIComponent(reason)}`);
+    goToFrontend(res, "/integrations", `facebook=error&reason=${encodeURIComponent(reason)}`);
     return;
   }
   if (!q.code || !q.state) {
@@ -164,10 +171,12 @@ export async function facebookCallback(req: Request, res: Response): Promise<voi
   }
 
   let tenantIdFromState = "";
+  let returnTo = "/integrations";
   try {
-    const decoded = jwt.verify(q.state, stateSecret()) as { tenantId?: string };
+    const decoded = jwt.verify(q.state, stateSecret()) as { tenantId?: string; returnTo?: string };
     if (!decoded.tenantId) throw new Error("Missing tenantId");
     tenantIdFromState = decoded.tenantId;
+    returnTo = resolveReturnTo(decoded.returnTo);
   } catch {
     res.status(403).send("State expired — reconnect from the app");
     return;
@@ -175,10 +184,10 @@ export async function facebookCallback(req: Request, res: Response): Promise<voi
 
   try {
     const pages = await connectTenant(tenantIdFromState, q.code);
-    goToIntegrations(res, `facebook=connected&pages=${pages.length}`);
+    goToFrontend(res, returnTo, `facebook=connected&pages=${pages.length}`);
   } catch (err) {
     const reason = err instanceof Error ? err.message : "connect_failed";
-    goToIntegrations(res, `facebook=error&reason=${encodeURIComponent(reason)}`);
+    goToFrontend(res, returnTo, `facebook=error&reason=${encodeURIComponent(reason)}`);
   }
 }
 

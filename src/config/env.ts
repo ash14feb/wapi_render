@@ -43,6 +43,14 @@ export const config = {
     facebookGraphVersion:
       process.env.FACEBOOK_GRAPH_VERSION ?? process.env.INSTAGRAM_GRAPH_VERSION ?? "v27.0",
   },
+  imagekit: {
+    publicKey: process.env.IMAGEKIT_PUBLIC_KEY ?? "",
+    privateKey: process.env.IMAGEKIT_PRIVATE_KEY ?? "",
+    urlEndpoint: (process.env.IMAGEKIT_URL_ENDPOINT || "").trim().replace(/\/+$/, ""),
+    folder: process.env.IMAGEKIT_FOLDER ?? "/social",
+    imageMaxBytes: Number(process.env.SOCIAL_IMAGE_MAX_BYTES ?? 10 * 1024 * 1024),
+    videoMaxBytes: Number(process.env.SOCIAL_VIDEO_MAX_BYTES ?? 100 * 1024 * 1024),
+  },
   shopify: {
     apiKey: process.env.SHOPIFY_API_KEY ?? "",
     apiSecret: process.env.SHOPIFY_API_SECRET ?? "",
