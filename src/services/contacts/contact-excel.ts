@@ -17,7 +17,7 @@ interface ParsedRow {
   phone: string;
   name?: string;
   email?: string;
-  group?: string;
+  groups: string[];
   labels: string[];
 }
 
@@ -68,18 +68,26 @@ function headerIndex(sheet: ExcelJS.Worksheet): ColumnIndex | null {
     phone,
     name: byName.get("name") ?? byName.get("full name") ?? byName.get("customer name"),
     email: byName.get("email") ?? byName.get("email address"),
-    group: byName.get("group") ?? byName.get("group name"),
+    group: byName.get("groups") ?? byName.get("group") ?? byName.get("group name"),
     labels: byName.get("labels") ?? byName.get("label") ?? byName.get("tags"),
   };
 }
 
-function splitLabels(raw: string): string[] {
+function splitNames(raw: string, maxLength: number): string[] {
   return [...new Set(
     raw
       .split(/[,;|]/)
-      .map((part) => part.trim().slice(0, 60))
+      .map((part) => part.trim().slice(0, maxLength))
       .filter(Boolean),
   )].slice(0, 20);
+}
+
+function splitLabels(raw: string): string[] {
+  return splitNames(raw, 60);
+}
+
+function splitGroups(raw: string): string[] {
+  return splitNames(raw, 80);
 }
 
 export async function parseContactsWorkbook(
@@ -116,7 +124,7 @@ export async function parseContactsWorkbook(
       phone,
       name: idx.name ? cellText(row.getCell(idx.name).value).slice(0, 120) || undefined : undefined,
       email: email ? email.slice(0, 255) : undefined,
-      group: idx.group ? cellText(row.getCell(idx.group).value).slice(0, 80) || undefined : undefined,
+      groups: idx.group ? splitGroups(cellText(row.getCell(idx.group).value)) : [],
       labels: idx.labels ? splitLabels(cellText(row.getCell(idx.labels).value)) : [],
     });
   });
@@ -133,7 +141,7 @@ export async function importContactsWorkbook(
   const skippedDuplicates = rows.length - unique.length;
 
   const groupIds = new Map<string, string>();
-  for (const name of new Set(unique.map((row) => row.group).filter(Boolean) as string[])) {
+  for (const name of new Set(unique.flatMap((row) => row.groups))) {
     groupIds.set(name, (await ensureGroup(tenantId, name)).id);
   }
   const labelIds = new Map<string, string>();
@@ -159,7 +167,6 @@ export async function importContactsWorkbook(
     name: string | null;
     email: string | null;
     source: string;
-    groupId: string | null;
     updatedAt: Date;
   }> = [];
   const toUpdate: Array<{ id: string; row: ParsedRow }> = [];
@@ -174,7 +181,6 @@ export async function importContactsWorkbook(
         name: row.name ?? null,
         email: row.email ?? null,
         source: "IMPORT",
-        groupId: row.group ? groupIds.get(row.group) ?? null : null,
         updatedAt: new Date(),
       });
     }
@@ -197,13 +203,34 @@ export async function importContactsWorkbook(
 
   let updated = 0;
   for (const { id, row } of toUpdate) {
-    const data: { name?: string; email?: string; groupId?: string } = {};
+    const data: { name?: string; email?: string } = {};
     if (row.name) data.name = row.name;
     if (row.email) data.email = row.email;
-    if (row.group) data.groupId = groupIds.get(row.group);
-    if (Object.keys(data).length === 0) continue;
+    if (Object.keys(data).length === 0) {
+      if (row.groups.length > 0 || row.labels.length > 0) updated += 1;
+      continue;
+    }
     await prisma.contact.update({ where: { id }, data });
     updated += 1;
+  }
+
+  const groupLinks: Array<{ contactId: string; groupId: string }> = [];
+  const groupKeys = new Set<string>();
+  for (const row of unique) {
+    if (row.groups.length === 0) continue;
+    const contact = existingByVariant.get(row.phone);
+    if (!contact) continue;
+    for (const name of row.groups) {
+      const groupId = groupIds.get(name);
+      if (!groupId) continue;
+      const key = `${contact.id}:${groupId}`;
+      if (groupKeys.has(key)) continue;
+      groupKeys.add(key);
+      groupLinks.push({ contactId: contact.id, groupId });
+    }
+  }
+  for (let i = 0; i < groupLinks.length; i += CHUNK) {
+    await prisma.contactGroupLink.createMany({ data: groupLinks.slice(i, i + CHUNK), skipDuplicates: true });
   }
 
   const links: Array<{ contactId: string; labelId: string }> = [];
@@ -240,7 +267,7 @@ export async function buildContactsTemplate(): Promise<Buffer> {
     { header: "Phone", key: "phone", width: 22 },
     { header: "Name", key: "name", width: 26 },
     { header: "Email", key: "email", width: 30 },
-    { header: "Group", key: "group", width: 20 },
+    { header: "Groups", key: "groups", width: 26 },
     { header: "Labels", key: "labels", width: 26 },
   ];
   sheet.getRow(1).font = { bold: true };
@@ -253,7 +280,8 @@ export async function buildContactsTemplate(): Promise<Buffer> {
     "",
     "1. Fill the Contacts sheet. Keep the header row unchanged.",
     "2. Phone is required: digits with country code, e.g. 919986439557 or +919986439557.",
-    "3. Group is optional. Unknown group names are created automatically as custom groups.",
+    "3. Groups are optional. Separate multiple groups with commas, e.g. VIP, repeat buyer.",
+    "   Unknown group names are created automatically as custom groups.",
     "4. Labels are optional. Separate multiple labels with commas, e.g. vip, repeat buyer.",
     "5. Save as .xlsx and upload it on the Contacts page. Existing phone numbers are updated.",
     `6. Up to ${MAX_IMPORT_ROWS} rows are imported per file.`,
@@ -274,7 +302,7 @@ export interface ExportContactRow {
   createdAt: Date;
   source: string;
   sourceTemplateName: string | null;
-  group: { name: string } | null;
+  groupLinks: Array<{ group: { name: string } }>;
   labelLinks: Array<{ label: { name: string } }>;
 }
 
@@ -285,7 +313,7 @@ export async function buildContactsWorkbook(rows: ExportContactRow[]): Promise<B
     { header: "Phone", key: "phone", width: 22 },
     { header: "Name", key: "name", width: 26 },
     { header: "Email", key: "email", width: 30 },
-    { header: "Group", key: "group", width: 20 },
+    { header: "Groups", key: "groups", width: 26 },
     { header: "Labels", key: "labels", width: 28 },
     { header: "Source", key: "source", width: 18 },
     { header: "Source Template", key: "template", width: 26 },
@@ -298,7 +326,7 @@ export async function buildContactsWorkbook(rows: ExportContactRow[]): Promise<B
       phone: row.phone,
       name: row.name ?? "",
       email: row.email ?? "",
-      group: row.group?.name ?? "",
+      groups: row.groupLinks.map((link) => link.group.name).join(", "),
       labels: row.labelLinks.map((link) => link.label.name).join(", "),
       source: SOURCE_LABELS[row.source] ?? row.source,
       template: row.sourceTemplateName ?? "",

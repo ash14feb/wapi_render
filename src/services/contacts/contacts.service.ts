@@ -20,28 +20,35 @@ export const contactDetailsSelect = {
   tags: true,
   source: true,
   sourceTemplateName: true,
-  groupId: true,
   createdAt: true,
-  group: { select: { id: true, name: true, kind: true } },
+  groupLinks: { select: { group: { select: { id: true, name: true, kind: true } } } },
   labelLinks: { select: { label: { select: { id: true, name: true, color: true } } } },
 } as const;
 
-/** Trims, de-duplicates (case-insensitive) and caps label names for storage. */
-export function cleanLabelNames(input: unknown): string[] {
+/** Trims, de-duplicates (case-insensitive) and caps names for storage. */
+function cleanNames(input: unknown, maxLength: number, limit: number): string[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of input) {
     if (typeof raw !== "string") continue;
-    const name = raw.trim().replace(/\s+/g, " ").slice(0, 60);
+    const name = raw.trim().replace(/\s+/g, " ").slice(0, maxLength);
     if (!name) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(name);
-    if (out.length >= 20) break;
+    if (out.length >= limit) break;
   }
   return out;
+}
+
+export function cleanLabelNames(input: unknown): string[] {
+  return cleanNames(input, 60, 20);
+}
+
+export function cleanGroupNames(input: unknown): string[] {
+  return cleanNames(input, 80, 20);
 }
 
 export function ensureGroup(tenantId: string, name: string, kind = "CUSTOM") {
@@ -83,6 +90,21 @@ export async function setContactLabels(
   });
 }
 
+/** Replaces the contact's group membership with exactly `names`. */
+export async function setContactGroups(
+  tenantId: string,
+  contactId: string,
+  names: string[],
+): Promise<void> {
+  await prisma.contactGroupLink.deleteMany({ where: { contactId } });
+  if (names.length === 0) return;
+  const groups = await Promise.all(names.map((name) => ensureGroup(tenantId, name)));
+  await prisma.contactGroupLink.createMany({
+    data: groups.map((group) => ({ contactId, groupId: group.id })),
+    skipDuplicates: true,
+  });
+}
+
 /** Phone spellings to match against the contacts table (stored with and without +). */
 export function phoneVariants(raw: string): string[] {
   const trimmed = raw.trim();
@@ -100,9 +122,9 @@ export function normalizeImportPhone(raw: string): string | null {
 }
 
 /**
- * Upserts the audience contact behind a store-invite submission and places it
- * in the auto-managed "Store QR" group. Existing contacts keep their name and
- * group; only missing fields are filled.
+ * Upserts the audience contact behind a store-invite submission and adds it to
+ * the auto-managed "Store QR" group. Existing contacts keep their name and any
+ * groups they already belong to; only missing fields are filled.
  */
 export async function ensureInviteContact(
   tenantId: string,
@@ -112,29 +134,32 @@ export async function ensureInviteContact(
   // Older rows may store the number with or without the leading "+".
   const existing = await prisma.contact.findFirst({
     where: { tenantId, phone: { in: phoneVariants(input.phone) } },
-    select: { id: true, name: true, groupId: true, sourceTemplateName: true },
+    select: { id: true, name: true, sourceTemplateName: true },
   });
-  if (existing) {
-    return prisma.contact.update({
-      where: { id: existing.id },
-      data: {
-        name: existing.name ?? input.name,
-        groupId: group.id,
-        sourceTemplateName:
-          existing.sourceTemplateName ?? input.templateName?.slice(0, 255) ?? undefined,
-      },
-    });
-  }
-  return prisma.contact.create({
-    data: {
-      tenantId,
-      phone: input.phone,
-      name: input.name,
-      source: "STORE_QR",
-      sourceTemplateName: input.templateName?.slice(0, 255) ?? null,
-      groupId: group.id,
-    },
+  const contact = existing
+    ? await prisma.contact.update({
+        where: { id: existing.id },
+        data: {
+          name: existing.name ?? input.name,
+          sourceTemplateName:
+            existing.sourceTemplateName ?? input.templateName?.slice(0, 255) ?? undefined,
+        },
+      })
+    : await prisma.contact.create({
+        data: {
+          tenantId,
+          phone: input.phone,
+          name: input.name,
+          source: "STORE_QR",
+          sourceTemplateName: input.templateName?.slice(0, 255) ?? null,
+        },
+      });
+  await prisma.contactGroupLink.upsert({
+    where: { contactId_groupId: { contactId: contact.id, groupId: group.id } },
+    update: {},
+    create: { contactId: contact.id, groupId: group.id },
   });
+  return contact;
 }
 
 /** First BODY text parameter of a template send — used as the contact name. */

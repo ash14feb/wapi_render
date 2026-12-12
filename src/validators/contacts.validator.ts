@@ -7,7 +7,7 @@ const phoneSchema = z
   .max(16)
   .regex(/^\+?[1-9]\d{6,14}$/, "Phone must be digits, E.164 style (e.g. 919986439557)");
 
-const groupNameSchema = z.string().trim().max(80);
+const groupNameSchema = z.string().trim().min(1).max(80);
 const labelSchema = z.string().trim().min(1).max(60);
 
 export const createContactSchema = z.object({
@@ -16,7 +16,7 @@ export const createContactSchema = z.object({
   profileName: z.string().trim().max(120).optional(),
   email: z.string().trim().email().max(255).optional().or(z.literal("")),
   tags: z.string().trim().max(2000).optional(),
-  group: groupNameSchema.optional().nullable(),
+  groups: z.array(groupNameSchema).max(20).optional(),
   labels: z.array(labelSchema).max(20).optional(),
 });
 

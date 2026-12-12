@@ -9,8 +9,10 @@ import {
 } from "../validators/contacts.validator";
 import { sendError, sendSuccess } from "../utils/response";
 import {
+  cleanGroupNames,
   contactDetailsSelect,
   ensureGroup,
+  setContactGroups,
   setContactLabels,
 } from "../services/contacts/contacts.service";
 import {
@@ -31,8 +33,12 @@ interface ContactFilters {
 }
 
 function toContactView(row: ContactWithDetails) {
-  const { labelLinks, ...rest } = row;
-  return { ...rest, labels: labelLinks.map((link) => link.label) };
+  const { labelLinks, groupLinks, ...rest } = row;
+  return {
+    ...rest,
+    labels: labelLinks.map((link) => link.label),
+    groups: groupLinks.map((link) => link.group),
+  };
 }
 
 function queryString(value: unknown): string {
@@ -69,8 +75,8 @@ function buildWhere(tenantId: string, filters: ContactFilters): Prisma.ContactWh
       ],
     });
   }
-  if (filters.groupId === "none") and.push({ groupId: null });
-  else if (filters.groupId) and.push({ groupId: filters.groupId });
+  if (filters.groupId === "none") and.push({ groupLinks: { none: {} } });
+  else if (filters.groupId) and.push({ groupLinks: { some: { groupId: filters.groupId } } });
   if (filters.label) and.push({ labelLinks: { some: { label: { name: filters.label } } } });
   if (filters.source) and.push({ source: filters.source });
   if (filters.from || filters.to) {
@@ -123,9 +129,7 @@ export async function createContactHandler(req: Request, res: Response): Promise
     return;
   }
   try {
-    const { group, labels, ...rest } = parsed.data;
-    const groupName = group?.trim();
-    const groupId = groupName ? (await ensureGroup(req.auth.tenantId, groupName)).id : null;
+    const { groups, labels, ...rest } = parsed.data;
     const created = await prisma.contact.create({
       data: {
         tenantId: req.auth.tenantId,
@@ -135,9 +139,11 @@ export async function createContactHandler(req: Request, res: Response): Promise
         email: rest.email || undefined,
         tags: rest.tags,
         source: "MANUAL",
-        groupId,
       },
     });
+    if (groups !== undefined) {
+      await setContactGroups(req.auth.tenantId, created.id, cleanGroupNames(groups));
+    }
     if (labels && labels.length > 0) {
       await setContactLabels(req.auth.tenantId, created.id, labels);
     }
@@ -175,18 +181,17 @@ export async function updateContactHandler(req: Request, res: Response): Promise
       sendError(res, "CONTACT_NOT_FOUND", "Contact not found", 404);
       return;
     }
-    const { group, labels, ...rest } = parsed.data;
+    const { groups, labels, ...rest } = parsed.data;
     const data: Prisma.ContactUncheckedUpdateInput = {};
     if (rest.phone !== undefined) data.phone = rest.phone;
     if (rest.name !== undefined) data.name = rest.name;
     if (rest.profileName !== undefined) data.profileName = rest.profileName;
     if (rest.email !== undefined) data.email = rest.email === "" ? null : rest.email;
     if (rest.tags !== undefined) data.tags = rest.tags;
-    if (group !== undefined) {
-      const groupName = group?.trim();
-      data.groupId = groupName ? (await ensureGroup(req.auth.tenantId, groupName)).id : null;
-    }
     await prisma.contact.update({ where: { id: existing.id }, data });
+    if (groups !== undefined) {
+      await setContactGroups(req.auth.tenantId, existing.id, cleanGroupNames(groups));
+    }
     if (labels !== undefined) {
       await setContactLabels(req.auth.tenantId, existing.id, labels);
     }
@@ -229,7 +234,7 @@ export async function listContactGroupsHandler(req: Request, res: Response): Pro
   }
   const groups = await prisma.contactGroup.findMany({
     where: { tenantId: req.auth.tenantId },
-    include: { _count: { select: { contacts: true } } },
+    include: { _count: { select: { contactLinks: true } } },
     orderBy: [{ kind: "desc" }, { name: "asc" }],
   });
   sendSuccess(res, {
@@ -237,7 +242,7 @@ export async function listContactGroupsHandler(req: Request, res: Response): Pro
       id: group.id,
       name: group.name,
       kind: group.kind,
-      contactCount: group._count.contacts,
+      contactCount: group._count.contactLinks,
       createdAt: group.createdAt,
     })),
   });
@@ -368,7 +373,7 @@ export async function exportContactsHandler(req: Request, res: Response): Promis
       createdAt: true,
       source: true,
       sourceTemplateName: true,
-      group: { select: { name: true } },
+      groupLinks: { select: { group: { select: { name: true } } } },
       labelLinks: { select: { label: { select: { name: true } } } },
     },
     orderBy: { createdAt: "desc" },
