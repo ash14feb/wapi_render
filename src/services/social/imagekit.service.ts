@@ -229,11 +229,21 @@ export interface ImageKitFile {
   url: string;
   thumbnailUrl?: string;
   filePath?: string;
+  folderPath?: string;
   fileType?: string;
   type?: "file" | "folder";
   size?: number;
   createdAt?: string;
   isPrivateFile?: boolean;
+}
+
+/** ImageKit's filePath includes the file name; derive the folder that directly contains it. */
+function parentFolderOf(file: ImageKitFile): string {
+  const folderPath = (file.folderPath ?? "").replace(/\/+$/, "");
+  if (folderPath) return folderPath;
+  const filePath = (file.filePath ?? "").replace(/\/+$/, "");
+  const slash = filePath.lastIndexOf("/");
+  return slash <= 0 ? "/" : filePath.slice(0, slash);
 }
 
 async function listImageKitFolder(
@@ -319,7 +329,7 @@ export async function listSocialGallery(
     (file) =>
       (file.type ?? "file") === "file" &&
       !file.isPrivateFile &&
-      (file.filePath ?? "").replace(/\/+$/, "") === normalizedFolder &&
+      parentFolderOf(file) === normalizedFolder &&
       mimeFromName(file.name) !== null,
   );
   const items: SocialGalleryItem[] = images.slice(0, limit).map((file) => ({
