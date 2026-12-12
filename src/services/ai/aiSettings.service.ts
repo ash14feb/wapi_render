@@ -250,9 +250,10 @@ export async function updateAiSettings(
   return toDto(saved);
 }
 
-export async function getRuntimeAiConfig(tenantId: string): Promise<AiRuntimeConfig | null> {
-  const row = await prisma.aiSetting.findUnique({ where: { tenantId } });
-  if (!row || !row.enabled || !row.encryptedApiKey || !row.model.trim()) return null;
+type AiSettingRow = NonNullable<Awaited<ReturnType<typeof prisma.aiSetting.findUnique>>>;
+
+function buildRuntimeConfig(row: AiSettingRow | null): AiRuntimeConfig | null {
+  if (!row || !row.encryptedApiKey || !row.model.trim()) return null;
   let apiKey: string;
   try {
     apiKey = decryptToken(row.encryptedApiKey);
@@ -285,6 +286,18 @@ export async function getRuntimeAiConfig(tenantId: string): Promise<AiRuntimeCon
     handoffInstructions: row.handoffInstructions,
     fallbackMessage: row.fallbackMessage,
   };
+}
+
+export async function getRuntimeAiConfig(tenantId: string): Promise<AiRuntimeConfig | null> {
+  const row = await prisma.aiSetting.findUnique({ where: { tenantId } });
+  if (!row?.enabled) return null;
+  return buildRuntimeConfig(row);
+}
+
+/** Content tools (e.g. social post drafts) need a key and model even when auto-replies are off. */
+export async function getAiGenerationConfig(tenantId: string): Promise<AiRuntimeConfig | null> {
+  const row = await prisma.aiSetting.findUnique({ where: { tenantId } });
+  return buildRuntimeConfig(row);
 }
 
 function asServiceError(err: unknown): AiServiceError {

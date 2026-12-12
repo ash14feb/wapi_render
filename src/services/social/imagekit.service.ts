@@ -72,16 +72,23 @@ export function resolveMediaUrl(
     throw new SocialServiceError("IMAGEKIT_NOT_CONFIGURED", "Media hosting is not configured", 503);
   }
   let parsed: URL;
+  let endpointUrl: URL;
   try {
     parsed = new URL(rawUrl);
+    endpointUrl = new URL(endpoint);
   } catch {
     throw new SocialServiceError("INVALID_MEDIA_URL", "Media URL is invalid", 400);
   }
-  if (!`${parsed.origin}${parsed.pathname}`.startsWith(`${endpoint}/`)) {
+  const endpointPath = endpointUrl.pathname.replace(/\/+$/, "");
+  const isOnEndpoint =
+    parsed.origin.toLowerCase() === endpointUrl.origin.toLowerCase() &&
+    parsed.pathname.startsWith(`${endpointPath}/`);
+  if (!isOnEndpoint) {
     throw new SocialServiceError(
       "INVALID_MEDIA_URL",
       "Media must be uploaded through the Social Media composer",
       400,
+      { uploadedUrl: `${parsed.origin}${parsed.pathname}`, expectedEndpoint: endpoint },
     );
   }
   if (platform === "INSTAGRAM" && kind === "IMAGE") {

@@ -22,9 +22,11 @@ import {
 } from "../services/ai/aiSettings.service";
 import { generateTemplateDraft } from "../services/ai/templateDesigner.service";
 import { listAiUsage } from "../services/ai/aiUsage.service";
+import { generateSocialPostDraft } from "../services/social/socialAi.service";
 import {
   aiConversationStateSchema,
   aiPlaygroundSchema,
+  aiSocialPostSchema,
   aiTemplateGenerateSchema,
   aiTestSchema,
   knowledgeEntrySchema,
@@ -89,6 +91,24 @@ export async function generateTemplateHandler(req: Request, res: Response): Prom
   }
   try {
     sendSuccess(res, await generateTemplateDraft(req.auth.tenantId, parsed.data));
+  } catch (err) {
+    handleError(res, err);
+  }
+}
+
+/** POST /api/v1/ai/social-post — draft caption, hashtags and a generated image URL. */
+export async function generateSocialPostHandler(req: Request, res: Response): Promise<void> {
+  if (!requireAuth(req)) {
+    sendError(res, "UNAUTHORIZED", "Authentication required", 401);
+    return;
+  }
+  const parsed = aiSocialPostSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, "VALIDATION_ERROR", "Invalid request body", 400, parsed.error.flatten());
+    return;
+  }
+  try {
+    sendSuccess(res, await generateSocialPostDraft(req.auth.tenantId, parsed.data.prompt));
   } catch (err) {
     handleError(res, err);
   }

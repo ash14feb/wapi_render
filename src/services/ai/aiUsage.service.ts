@@ -6,7 +6,8 @@ export type AiUsageSource =
   | "CONVERSATION_SUMMARY"
   | "TEMPLATE_GENERATOR"
   | "AI_TEST"
-  | "AI_PLAYGROUND";
+  | "AI_PLAYGROUND"
+  | "AI_SOCIAL_POST";
 
 export interface AiUsageTotals {
   requests: number;

@@ -58,6 +58,10 @@ export const aiTestSchema = z.object({
   model: z.string().min(1).max(200).optional(),
 });
 
+export const aiSocialPostSchema = z.object({
+  prompt: z.string().trim().min(3, "Describe the post you want").max(1000),
+});
+
 export const aiPlaygroundSchema = z.object({
   messages: z
     .array(
