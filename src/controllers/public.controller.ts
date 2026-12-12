@@ -7,6 +7,11 @@ import { upload, uploadMedia } from "../services/whatsapp/media.service";
 import { publicSendTemplateSchema, type PublicSendTemplateInput } from "../validators/public.validator";
 import { sendTemplateSchema } from "../validators/whatsapp.validator";
 import { createContactSchema, updateContactSchema } from "../validators/contacts.validator";
+import {
+  contactDetailsSelect,
+  ensureGroup,
+  setContactLabels,
+} from "../services/contacts/contacts.service";
 import { sendError, sendSuccess } from "../utils/response";
 
 function serviceFailure(res: Response, err: unknown, fallbackCode: string, fallbackMessage: string): void {
@@ -306,13 +311,16 @@ export async function publicListContactsHandler(req: Request, res: Response): Pr
           ? { OR: [{ phone: { startsWith: search } }, { name: { startsWith: search } }] }
           : {}),
       },
-      select: { id: true, phone: true, name: true, profileName: true, email: true, tags: true, createdAt: true },
+      select: contactDetailsSelect,
       orderBy: { createdAt: "desc" },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       take: take + 1,
     });
     const hasMore = items.length > take;
-    const page = hasMore ? items.slice(0, take) : items;
+    const page = (hasMore ? items.slice(0, take) : items).map(({ labelLinks, ...rest }) => ({
+      ...rest,
+      labels: labelLinks.map((link) => link.label),
+    }));
     sendSuccess(res, { items: page, nextCursor: hasMore ? page[page.length - 1].id : null });
   } catch {
     sendError(res, "CONTACTS_FAILED", "Unable to list contacts", 500);
@@ -331,18 +339,36 @@ export async function publicCreateContactHandler(req: Request, res: Response): P
     return;
   }
   try {
+    const { group, labels, ...rest } = parsed.data;
+    const groupName = group?.trim();
+    const groupId = groupName ? (await ensureGroup(principal.tenantId, groupName)).id : null;
     const contact = await prisma.contact.create({
       data: {
         tenantId: principal.tenantId,
-        phone: parsed.data.phone,
-        name: parsed.data.name,
-        profileName: parsed.data.profileName,
-        email: parsed.data.email || undefined,
-        tags: parsed.data.tags,
+        phone: rest.phone,
+        name: rest.name,
+        profileName: rest.profileName,
+        email: rest.email || undefined,
+        tags: rest.tags,
+        source: "API",
+        groupId,
       },
-      select: { id: true, phone: true, name: true, profileName: true, email: true, tags: true, createdAt: true },
+      select: { id: true },
     });
-    sendSuccess(res, contact, 201);
+    if (labels && labels.length > 0) {
+      await setContactLabels(principal.tenantId, contact.id, labels);
+    }
+    const hydrated = await prisma.contact.findUnique({
+      where: { id: contact.id },
+      select: contactDetailsSelect,
+    });
+    sendSuccess(
+      res,
+      hydrated
+        ? (({ labelLinks, ...rest2 }) => ({ ...rest2, labels: labelLinks.map((link) => link.label) }))(hydrated)
+        : contact,
+      201,
+    );
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") {
       sendError(res, "CONTACT_EXISTS", "A contact with this phone number already exists", 409);
@@ -372,15 +398,38 @@ export async function publicUpdateContactHandler(req: Request, res: Response): P
       sendError(res, "CONTACT_NOT_FOUND", "Contact not found", 404);
       return;
     }
-    const contact = await prisma.contact.update({
+    const { group, labels, ...rest } = parsed.data;
+    const data: {
+      phone?: string;
+      name?: string;
+      profileName?: string;
+      email?: string | null;
+      tags?: string;
+      groupId?: string | null;
+    } = {};
+    if (rest.phone !== undefined) data.phone = rest.phone;
+    if (rest.name !== undefined) data.name = rest.name;
+    if (rest.profileName !== undefined) data.profileName = rest.profileName;
+    if (rest.email !== undefined) data.email = rest.email === "" ? null : rest.email;
+    if (rest.tags !== undefined) data.tags = rest.tags;
+    if (group !== undefined) {
+      const groupName = group?.trim();
+      data.groupId = groupName ? (await ensureGroup(principal.tenantId, groupName)).id : null;
+    }
+    await prisma.contact.update({ where: { id: existing.id }, data });
+    if (labels !== undefined) {
+      await setContactLabels(principal.tenantId, existing.id, labels);
+    }
+    const hydrated = await prisma.contact.findUnique({
       where: { id: existing.id },
-      data: {
-        ...parsed.data,
-        email: parsed.data.email === "" ? null : parsed.data.email,
-      },
-      select: { id: true, phone: true, name: true, profileName: true, email: true, tags: true, createdAt: true },
+      select: contactDetailsSelect,
     });
-    sendSuccess(res, contact);
+    sendSuccess(
+      res,
+      hydrated
+        ? (({ labelLinks, ...rest2 }) => ({ ...rest2, labels: labelLinks.map((link) => link.label) }))(hydrated)
+        : { id: existing.id },
+    );
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") {
       sendError(res, "CONTACT_EXISTS", "A contact with this phone number already exists", 409);

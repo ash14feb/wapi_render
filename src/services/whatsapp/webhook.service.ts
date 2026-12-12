@@ -145,7 +145,7 @@ export async function processWebhookEvent(input: {
         const contact = await prisma.contact.upsert({
           where: { tenantId_phone: { tenantId, phone } },
           update: { profileName: profileName ?? undefined },
-          create: { tenantId, phone, profileName },
+          create: { tenantId, phone, profileName, source: "INBOUND" },
         });
 
         const inboundText = messageText(m);

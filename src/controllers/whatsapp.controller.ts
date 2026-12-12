@@ -23,7 +23,7 @@ export async function sendTemplateHandler(req: Request, res: Response): Promise<
   }
 
   try {
-    const result = await sendTemplate(auth.tenantId, parsed.data);
+    const result = await sendTemplate(auth.tenantId, parsed.data, { source: "DASHBOARD" });
     sendSuccess(res, result, 201);
   } catch (err) {
     if (err instanceof WhatsappServiceError) {

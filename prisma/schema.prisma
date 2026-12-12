@@ -62,6 +62,8 @@ model Tenant {
   websiteConversations WebsiteConversation[]
   websiteMessages    WebsiteMessage[]
   mobileDevices      MobileDevice[]
+  contactGroups      ContactGroup[]
+  contactLabels      ContactLabel[]
 
   @@map("tenants")
 }
@@ -137,17 +139,22 @@ model WhatsappAccount {
 }
 
 model Contact {
-  id          String   @id @default(cuid())
-  tenantId    String   @map("tenant_id")
-  phone       String
-  name        String?
-  profileName String?  @map("profile_name")
-  email       String?
-  tags        String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id                 String   @id @default(cuid())
+  tenantId           String   @map("tenant_id")
+  phone              String
+  name               String?
+  profileName        String?  @map("profile_name")
+  email              String?
+  tags               String?  @db.Text
+  source             String   @default("MANUAL")
+  sourceTemplateName String?  @map("source_template_name")
+  groupId            String?  @map("group_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group               ContactGroup?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  labelLinks          ContactLabelLink[]
   conversations       Conversation[]
   campaignRecipients  CampaignRecipient[]
 
@@ -155,7 +162,55 @@ model Contact {
   @@index([tenantId])
   @@index([tenantId, phone])
   @@index([tenantId, createdAt])
+  @@index([tenantId, groupId])
   @@map("contacts")
+}
+
+/// Broadcast audience grouping. One group per contact; `kind` STORE_QR is the
+/// auto-managed bucket for contacts collected through store invite QR codes.
+model ContactGroup {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  name      String
+  kind      String   @default("CUSTOM")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contacts Contact[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("contact_groups")
+}
+
+/// Reusable audience label for broadcasting filters (a contact can carry many).
+model ContactLabel {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  name      String
+  color     String   @default("#0F9D83")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contactLinks ContactLabelLink[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("contact_labels")
+}
+
+model ContactLabelLink {
+  contactId String   @map("contact_id")
+  labelId   String   @map("label_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  contact Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  label   ContactLabel @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, labelId])
+  @@index([labelId])
+  @@map("contact_label_links")
 }
 
 model Conversation {

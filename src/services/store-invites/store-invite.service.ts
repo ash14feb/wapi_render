@@ -2,6 +2,7 @@ import QRCode from "qrcode";
 import { prisma } from "../../config/prisma";
 import { primaryFrontendUrl } from "../../config/env";
 import { sendTemplate } from "../whatsapp/whatsapp.service";
+import { ensureInviteContact } from "../contacts/contacts.service";
 import type { CreateStoreInviteInput } from "../../validators/storeInvite.validator";
 
 export class StoreInviteServiceError extends Error {
@@ -248,6 +249,14 @@ export async function submitInviteContact(
       status: invite.sendTemplate && invite.templateName ? "PENDING" : "RECEIVED",
     },
   });
+
+  // Every QR registration lands in the tenant's Contacts directory under the
+  // auto-managed "Store QR" group, whether or not the template send succeeds.
+  await ensureInviteContact(invite.tenantId, {
+    phone: phoneNumber,
+    name: input.name,
+    templateName: invite.templateName,
+  }).catch(() => undefined);
 
   if (invite.sendTemplate && invite.templateName) {
     try {

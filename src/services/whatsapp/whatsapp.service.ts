@@ -4,6 +4,7 @@ import { decryptToken } from "../../utils/crypto";
 import { sendTemplateMessage } from "../meta/meta-client";
 import { publish, toEventMessage } from "../realtime";
 import { isOptedOut, OPTED_OUT_MESSAGE } from "./optOut";
+import { firstTemplateText, type ContactSource } from "../contacts/contacts.service";
 import type { SendTemplateInput } from "../../validators/whatsapp.validator";
 
 export class WhatsappServiceError extends Error {
@@ -21,6 +22,7 @@ export class WhatsappServiceError extends Error {
 export async function sendTemplate(
   tenantId: string,
   input: SendTemplateInput,
+  context: { source?: ContactSource } = {},
 ): Promise<{ whatsappMessageId: string; messageId: string }> {
   const account = input.whatsappAccountId
     ? await prisma.whatsappAccount.findFirst({
@@ -37,7 +39,14 @@ export async function sendTemplate(
 
   const existingContact = await prisma.contact.findUnique({
     where: { tenantId_phone: { tenantId, phone: input.to } },
-    select: { id: true, tags: true },
+    select: {
+      id: true,
+      tags: true,
+      name: true,
+      profileName: true,
+      source: true,
+      sourceTemplateName: true,
+    },
   });
   if (existingContact && isOptedOut(existingContact.tags)) {
     throw new WhatsappServiceError("CONTACT_OPTED_OUT", OPTED_OUT_MESSAGE, 403);
@@ -69,14 +78,41 @@ export async function sendTemplate(
     accessToken = "";
   }
 
-  // Persist outbound message with tenant isolation.
-  const contact =
-    existingContact ??
+  // First template variable is conventionally the customer name — use it so
+  // API-created audience rows aren't "Unknown Customer", and remember which
+  // template introduced the contact. Never overwrite a name set by a human.
+  const contactName = firstTemplateText(input.components);
+  let contact = existingContact;
+  if (existingContact) {
+    const patch: { name?: string; source?: string; sourceTemplateName?: string } = {};
+    if (!existingContact.name && contactName) patch.name = contactName;
+    // Rows created before origin tracking look like blank "Unknown Customer"
+    // manual contacts; backfill their source/template from this send.
+    if (
+      !existingContact.name &&
+      !existingContact.profileName &&
+      !existingContact.sourceTemplateName
+    ) {
+      patch.source = context.source ?? "API";
+      patch.sourceTemplateName = input.templateName.slice(0, 255);
+    }
+    contact = Object.keys(patch).length > 0
+      ? await prisma.contact.update({ where: { id: existingContact.id }, data: patch })
+      : existingContact;
+  }
+  contact =
+    contact ??
     (await prisma.contact.upsert({
-      where: { tenantId_phone: { tenantId, phone: input.to } },
-      update: {},
-      create: { tenantId, phone: input.to },
-    }));
+        where: { tenantId_phone: { tenantId, phone: input.to } },
+        update: {},
+        create: {
+          tenantId,
+          phone: input.to,
+          name: contactName ?? null,
+          source: context.source ?? "API",
+          sourceTemplateName: input.templateName.slice(0, 255),
+        },
+      }));
 
   const conversation = await prisma.conversation.upsert({
     where: {

@@ -60,7 +60,7 @@ export async function notifyMobileDevices(tenantId: string, payload: PushPayload
     data: payload.data,
     android: {
       priority: "high",
-      notification: { channelId: "unifylead_messages", sound: "default" },
+      notification: { channelId: "unifylead_messages_v3" },
     },
     apns: {
       payload: { aps: { sound: "default", badge: 1 } },

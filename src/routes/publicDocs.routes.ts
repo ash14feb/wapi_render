@@ -50,6 +50,7 @@ const DOCS_HTML = `<!doctype html>
   "language": "en_US",
   "variables": ["Asha", "ORD-1042"]
 }</pre>
+<p class="muted">When the recipient is new, the first body variable (conventionally the customer's name) is saved as the contact's name, and the template name is recorded as the contact's source in the Audience Directory.</p>
 
 <p>With an image/video/document header:</p>
 <pre>{
