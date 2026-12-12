@@ -58,10 +58,21 @@ export const aiTestSchema = z.object({
   model: z.string().min(1).max(200).optional(),
 });
 
-export const aiSocialPostSchema = z.object({
-  prompt: z.string().trim().min(3, "Describe the post you want").max(1000),
-  generateImage: z.boolean().optional().default(false),
-});
+export const aiSocialPostSchema = z
+  .object({
+    prompt: z.string().trim().min(3, "Describe the post you want").max(1000),
+    generateImage: z.boolean().optional().default(false),
+    includeLogo: z.boolean().optional().default(false),
+  })
+  .superRefine((value, ctx) => {
+    if (value.includeLogo && !value.generateImage) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["includeLogo"],
+        message: "Generate an image before including a brand logo",
+      });
+    }
+  });
 
 export const aiPlaygroundSchema = z.object({
   messages: z

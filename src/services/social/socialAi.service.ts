@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import { AiServiceError, getAiGenerationConfig } from "../ai/aiSettings.service";
 import { loadActiveKnowledge, loadActiveOffers, loadBusinessName } from "../ai/aiContext.service";
 import { AiProviderError, chatCompletion, isOfficialOpenAi } from "../ai/openaiClient";
-import { generateOpenAiImage } from "../ai/openaiImages.service";
+import { generateOpenAiImage, generateOpenAiImageEdit } from "../ai/openaiImages.service";
 import { buildSocialPostSystemPrompt } from "../ai/promptBuilder";
 import { recordAiUsage } from "../ai/aiUsage.service";
-import { uploadSocialImage } from "./imagekit.service";
+import {
+  downloadImageKitAsset,
+  getBrandLogo,
+  uploadSocialImage,
+  type DownloadedImageKitAsset,
+} from "./imagekit.service";
 import { SocialServiceError } from "./social.errors";
 
 const CAPTION_LIMIT = 2200;
@@ -15,6 +20,8 @@ const IMAGE_QUALITY = "medium";
 /** Keep caption + image + upload inside the 60s serverless limit. */
 const CHAT_TIMEOUT_MS = 15_000;
 const IMAGE_TIMEOUT_BUDGET_MS = 35_000;
+const LOGO_INSTRUCTION =
+  "The attached image is the brand logo. Reproduce it faithfully and unmodified, prominently in the composition. Do not replace or redraw it.";
 
 export interface SocialAiDraft {
   caption: string;
@@ -22,6 +29,7 @@ export interface SocialAiDraft {
   imageUrl: string | null;
   imagePrompt: string | null;
   imageReady: boolean;
+  logoUsed: boolean;
   model: string;
 }
 
@@ -85,7 +93,9 @@ export async function generateSocialPostDraft(
   tenantId: string,
   prompt: string,
   generateImage = false,
+  includeLogo = false,
 ): Promise<SocialAiDraft> {
+  const wantsLogo = generateImage && includeLogo;
   const aiConfig = await getAiGenerationConfig(tenantId);
   if (!aiConfig) {
     throw new AiServiceError(
@@ -93,6 +103,32 @@ export async function generateSocialPostDraft(
       "Add an AI API key and model in AI Agent settings before generating posts",
       409,
     );
+  }
+
+  // Resolve the logo up front so a missing logo fails before spending a chat call, and so the
+  // download overlaps with caption generation.
+  let logoDownload: Promise<DownloadedImageKitAsset> | null = null;
+  let logoFileName = "logo.png";
+  if (wantsLogo) {
+    try {
+      const logo = await getBrandLogo(tenantId);
+      if (!logo) {
+        throw new AiServiceError(
+          "LOGO_NOT_FOUND",
+          "Upload a brand logo in the AI panel before including it in generated images",
+          409,
+        );
+      }
+      logoFileName = logo.name || logoFileName;
+      logoDownload = downloadImageKitAsset(logo.url);
+      // Mark as handled in case the caption call fails before we await it.
+      void logoDownload.catch(() => undefined);
+    } catch (err) {
+      if (err instanceof SocialServiceError) {
+        throw new AiServiceError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
   }
 
   const [businessName, knowledge, offers] = await Promise.all([
@@ -107,6 +143,7 @@ export async function generateSocialPostDraft(
     knowledge,
     offers,
     includeImage: generateImage,
+    includeLogo: wantsLogo,
   });
 
   const startedAt = Date.now();
@@ -147,25 +184,49 @@ export async function generateSocialPostDraft(
 
   let imageUrl: string | null = null;
   let imagePrompt: string | null = null;
+  let logoUsed = false;
   if (generateImage) {
     imagePrompt =
       typeof parsed?.image_prompt === "string" && parsed.image_prompt.trim()
         ? parsed.image_prompt.trim()
-        : `A photorealistic, on-brand square social media visual for ${businessName}. No text, words, logos, or watermarks.`;
+        : `A photorealistic, on-brand square social media visual for ${businessName}. ${
+            wantsLogo
+              ? "Feature the brand logo prominently."
+              : "No text, words, logos, or watermarks."
+          }`;
 
     let image;
     try {
-      image = await generateOpenAiImage({
-        baseUrl: aiConfig.providerBaseUrl,
-        apiKey: aiConfig.apiKey,
-        model: IMAGE_MODEL,
-        prompt: imagePrompt,
-        size: IMAGE_SIZE,
-        quality: IMAGE_QUALITY,
-        timeoutMs: Math.max(10_000, IMAGE_TIMEOUT_BUDGET_MS - (Date.now() - startedAt)),
-      });
+      const timeoutMs = Math.max(8_000, IMAGE_TIMEOUT_BUDGET_MS - (Date.now() - startedAt));
+      if (logoDownload) {
+        const logoAsset = await logoDownload;
+        image = await generateOpenAiImageEdit({
+          baseUrl: aiConfig.providerBaseUrl,
+          apiKey: aiConfig.apiKey,
+          model: IMAGE_MODEL,
+          prompt: `${imagePrompt}\n\n${LOGO_INSTRUCTION}`,
+          image: { buffer: logoAsset.buffer, mimeType: logoAsset.mimeType, fileName: logoFileName },
+          size: IMAGE_SIZE,
+          quality: IMAGE_QUALITY,
+          timeoutMs,
+        });
+        logoUsed = true;
+      } else {
+        image = await generateOpenAiImage({
+          baseUrl: aiConfig.providerBaseUrl,
+          apiKey: aiConfig.apiKey,
+          model: IMAGE_MODEL,
+          prompt: imagePrompt,
+          size: IMAGE_SIZE,
+          quality: IMAGE_QUALITY,
+          timeoutMs,
+        });
+      }
     } catch (err) {
       if (err instanceof AiProviderError) throw imageFailure(err);
+      if (err instanceof SocialServiceError) {
+        throw new AiServiceError(err.code, err.message, err.status);
+      }
       throw err;
     }
     recordAiUsage(tenantId, "AI_SOCIAL_IMAGE", image);
@@ -192,6 +253,7 @@ export async function generateSocialPostDraft(
     imageUrl,
     imagePrompt,
     imageReady: Boolean(imageUrl),
+    logoUsed,
     model: result.model,
   };
 }

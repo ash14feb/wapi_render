@@ -220,8 +220,10 @@ export function buildSocialPostSystemPrompt(params: {
   knowledge: KnowledgeLike[];
   offers: OfferLike[];
   includeImage: boolean;
+  includeLogo?: boolean;
 }): string {
   const { config, businessName, knowledge, offers, includeImage } = params;
+  const includeLogo = includeImage && Boolean(params.includeLogo);
   let used = 0;
   const knowledgeText =
     knowledge.length === 0
@@ -246,7 +248,7 @@ export function buildSocialPostSystemPrompt(params: {
     : "";
 
   const imageRules = includeImage
-    ? `- Image prompt: one English sentence describing a photorealistic, on-brand square visual for the post. No text, words, logos, or watermarks in the image.
+    ? `- Image prompt: one English sentence describing a photorealistic, on-brand square visual for the post. ${includeLogo ? "The brand logo will be supplied separately — describe how to feature it prominently. No other text, words, or watermarks." : "No text, words, logos, or watermarks in the image."}
 
 Return ONLY a valid JSON object with this exact shape:
 {"caption":"post text","hashtags":["#tag1","#tag2"],"image_prompt":"visual description"}`

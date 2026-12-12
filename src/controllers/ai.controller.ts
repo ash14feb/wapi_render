@@ -110,7 +110,12 @@ export async function generateSocialPostHandler(req: Request, res: Response): Pr
   try {
     sendSuccess(
       res,
-      await generateSocialPostDraft(req.auth.tenantId, parsed.data.prompt, parsed.data.generateImage),
+      await generateSocialPostDraft(
+        req.auth.tenantId,
+        parsed.data.prompt,
+        parsed.data.generateImage,
+        parsed.data.includeLogo,
+      ),
     );
   } catch (err) {
     handleError(res, err);
