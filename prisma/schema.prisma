@@ -148,12 +148,11 @@ model Contact {
   tags               String?  @db.Text
   source             String   @default("MANUAL")
   sourceTemplateName String?  @map("source_template_name")
-  groupId            String?  @map("group_id")
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  group               ContactGroup?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupLinks          ContactGroupLink[]
   labelLinks          ContactLabelLink[]
   conversations       Conversation[]
   campaignRecipients  CampaignRecipient[]
@@ -162,12 +161,11 @@ model Contact {
   @@index([tenantId])
   @@index([tenantId, phone])
   @@index([tenantId, createdAt])
-  @@index([tenantId, groupId])
   @@map("contacts")
 }
 
-/// Broadcast audience grouping. One group per contact; `kind` STORE_QR is the
-/// auto-managed bucket for contacts collected through store invite QR codes.
+/// Broadcast audience grouping. A contact can belong to many groups; `kind`
+/// STORE_QR is the auto-managed bucket for store invite QR registrations.
 model ContactGroup {
   id        String   @id @default(cuid())
   tenantId  String   @map("tenant_id")
@@ -176,12 +174,25 @@ model ContactGroup {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  contacts Contact[]
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contactLinks ContactGroupLink[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
   @@map("contact_groups")
+}
+
+model ContactGroupLink {
+  contactId String   @map("contact_id")
+  groupId   String   @map("group_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  contact Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  group   ContactGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, groupId])
+  @@index([groupId])
+  @@map("contact_group_links")
 }
 
 /// Reusable audience label for broadcasting filters (a contact can carry many).
