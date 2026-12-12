@@ -12,7 +12,7 @@ const CAPTION_LIMIT = 2200;
 const IMAGE_MODEL = "gpt-image-2.6-sunburst";
 const IMAGE_SIZE = "1024x1024";
 const IMAGE_QUALITY = "medium";
-const IMAGE_TIMEOUT_BUDGET_MS = 50_000;
+const IMAGE_TIMEOUT_BUDGET_MS = 40_000;
 
 export interface SocialAiDraft {
   caption: string;

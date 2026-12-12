@@ -98,6 +98,7 @@ export async function generateOpenAiImage(opts: GenerateImageOptions): Promise<G
     if (item?.b64_json) {
       buffer = Buffer.from(item.b64_json, "base64");
     } else if (item?.url) {
+      await assertSafeProviderUrl(item.url);
       const imageRes = await fetch(item.url, { signal: AbortSignal.timeout(30_000) });
       if (!imageRes.ok) {
         throw new AiProviderError(
