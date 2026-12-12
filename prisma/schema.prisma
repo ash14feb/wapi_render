@@ -1155,6 +1155,7 @@ model SocialPost {
   mediaThumbUrl String?   @map("media_thumb_url") @db.Text
   mediaFileId   String?   @map("media_file_id")
   status        String    @default("PENDING")
+  scheduledAt   DateTime? @map("scheduled_at")
   containerId   String?   @map("container_id")
   externalId    String?   @map("external_id")
   permalinkUrl  String?   @map("permalink_url") @db.Text
@@ -1169,6 +1170,7 @@ model SocialPost {
   @@index([tenantId, createdAt])
   @@index([tenantId, platform])
   @@index([batchId])
+  @@index([status, scheduledAt])
   @@map("social_posts")
 }
 

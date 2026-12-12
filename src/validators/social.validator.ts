@@ -30,10 +30,29 @@ export const createSocialPostSchema = z
     linkUrl: httpUrl.optional().or(z.literal("")),
     media: socialMediaSchema.optional(),
     targets: z.array(socialTargetSchema).min(1).max(10),
+    scheduledAt: z.string().trim().datetime({ offset: true }).optional(),
   })
   .superRefine((value, ctx) => {
     const platforms = new Set(value.targets.map((target) => target.platform));
     const hasInstagram = platforms.has("INSTAGRAM");
+
+    if (value.scheduledAt) {
+      const when = new Date(value.scheduledAt).getTime();
+      const now = Date.now();
+      if (!Number.isFinite(when) || when < now + 60_000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["scheduledAt"],
+          message: "Schedule at least a minute in the future",
+        });
+      } else if (when > now + 366 * 24 * 60 * 60 * 1000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["scheduledAt"],
+          message: "Schedule within the next year",
+        });
+      }
+    }
 
     if (hasInstagram && !value.media) {
       ctx.addIssue({

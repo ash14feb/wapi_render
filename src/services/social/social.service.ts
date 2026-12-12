@@ -24,7 +24,7 @@ export interface SocialPostResult {
   platform: SocialPlatform;
   targetId: string;
   targetName: string | null;
-  status: "PUBLISHED" | "FAILED";
+  status: "PUBLISHED" | "FAILED" | "SCHEDULED";
   externalId?: string;
   permalinkUrl?: string;
   errorCode?: string;
@@ -346,8 +346,66 @@ function failureFor(err: unknown): { errorCode: string; errorMessage: string } {
   };
 }
 
+async function failRow(rowId: string, err: unknown): Promise<void> {
+  const failure = failureFor(err);
+  await prisma.socialPost.update({
+    where: { id: rowId },
+    data: {
+      status: "FAILED",
+      errorCode: failure.errorCode,
+      errorMessage: failure.errorMessage,
+    },
+  });
+}
+
+async function publishRow(opts: {
+  rowId: string;
+  target: ResolvedTarget;
+  input: CreateSocialPostInput;
+  mediaUrl: string | null;
+}): Promise<SocialPostResult> {
+  const { rowId, target, input, mediaUrl } = opts;
+  try {
+    const published =
+      target.platform === "INSTAGRAM"
+        ? await publishToInstagram(target, input, mediaUrl)
+        : await publishToFacebook(target, input, mediaUrl);
+
+    const publishedAt = new Date();
+    await prisma.socialPost.update({
+      where: { id: rowId },
+      data: {
+        status: "PUBLISHED",
+        externalId: published.externalId,
+        permalinkUrl: published.permalinkUrl ?? null,
+        containerId: "containerId" in published ? published.containerId : null,
+        publishedAt,
+      },
+    });
+    return {
+      platform: target.platform,
+      targetId: target.targetId,
+      targetName: target.targetName,
+      status: "PUBLISHED",
+      externalId: published.externalId,
+      permalinkUrl: published.permalinkUrl,
+    };
+  } catch (err) {
+    await failRow(rowId, err);
+    const failure = failureFor(err);
+    return {
+      platform: target.platform,
+      targetId: target.targetId,
+      targetName: target.targetName,
+      status: "FAILED",
+      ...failure,
+    };
+  }
+}
+
 export async function createPosts(tenantId: string, input: CreateSocialPostInput) {
   const targets = await resolveTargets(tenantId, input);
+  const scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
 
   const mediaUrls = new Map<SocialPlatform, string>();
   if (input.media) {
@@ -374,62 +432,225 @@ export async function createPosts(tenantId: string, input: CreateSocialPostInput
     mediaUrl: input.media?.url ?? null,
     mediaThumbUrl: input.media?.thumbnailUrl ?? null,
     mediaFileId: input.media?.fileId ?? null,
-    status: "PENDING",
+    status: scheduledAt ? "SCHEDULED" : "PENDING",
+    scheduledAt,
     updatedAt: now,
   }));
 
   await prisma.socialPost.createMany({ data: rows });
 
-  const results = await Promise.all(
-    targets.map(async (target, index): Promise<SocialPostResult> => {
-      const row = rows[index];
-      try {
-        const published =
-          target.platform === "INSTAGRAM"
-            ? await publishToInstagram(target, input, mediaUrls.get("INSTAGRAM") ?? null)
-            : await publishToFacebook(target, input, mediaUrls.get("FACEBOOK") ?? null);
+  if (scheduledAt) {
+    return {
+      batchId,
+      scheduledAt: scheduledAt.toISOString(),
+      results: targets.map(
+        (target): SocialPostResult => ({
+          platform: target.platform,
+          targetId: target.targetId,
+          targetName: target.targetName,
+          status: "SCHEDULED",
+        }),
+      ),
+    };
+  }
 
-        const publishedAt = new Date();
-        await prisma.socialPost.update({
-          where: { id: row.id },
-          data: {
-            status: "PUBLISHED",
-            externalId: published.externalId,
-            permalinkUrl: published.permalinkUrl ?? null,
-            containerId: "containerId" in published ? published.containerId : null,
-            publishedAt,
-          },
-        });
-        return {
-          platform: target.platform,
-          targetId: target.targetId,
-          targetName: target.targetName,
-          status: "PUBLISHED",
-          externalId: published.externalId,
-          permalinkUrl: published.permalinkUrl,
-        };
-      } catch (err) {
-        const failure = failureFor(err);
-        await prisma.socialPost.update({
-          where: { id: row.id },
-          data: {
-            status: "FAILED",
-            errorCode: failure.errorCode,
-            errorMessage: failure.errorMessage,
-          },
-        });
-        return {
-          platform: target.platform,
-          targetId: target.targetId,
-          targetName: target.targetName,
-          status: "FAILED",
-          ...failure,
-        };
-      }
-    }),
+  const results = await Promise.all(
+    targets.map((target, index) =>
+      publishRow({
+        rowId: rows[index].id,
+        target,
+        input,
+        mediaUrl: mediaUrls.get(target.platform) ?? null,
+      }),
+    ),
   );
 
   return { batchId, results };
+}
+
+const SCHEDULED_STATUS = "SCHEDULED";
+const PUBLISHING_STATUS = "PUBLISHING";
+const TICK_BATCH_LIMIT = 10;
+const runningBatches = new Set<string>();
+
+async function publishScheduledRows(
+  rows: Array<{
+    id: string;
+    tenantId: string;
+    platform: string;
+    targetId: string;
+    caption: string | null;
+    linkUrl: string | null;
+    mediaKind: string | null;
+    mediaUrl: string | null;
+    mediaThumbUrl: string | null;
+    mediaFileId: string | null;
+  }>,
+): Promise<void> {
+  const tenantId = rows[0]?.tenantId;
+  if (!tenantId) return;
+  const first = rows[0];
+
+  const input: CreateSocialPostInput = {
+    caption: first.caption ?? undefined,
+    linkUrl: first.linkUrl ?? undefined,
+    media:
+      first.mediaUrl && first.mediaKind
+        ? {
+            url: first.mediaUrl,
+            kind: first.mediaKind as SocialMediaKind,
+            fileId: first.mediaFileId ?? undefined,
+            thumbnailUrl: first.mediaThumbUrl ?? undefined,
+          }
+        : undefined,
+    targets: rows.map((row) => ({
+      platform: row.platform as SocialPlatform,
+      targetId: row.targetId,
+    })),
+  };
+
+  const wantsInstagram = rows.some((row) => row.platform === "INSTAGRAM");
+  const wantsFacebook = rows.some((row) => row.platform === "FACEBOOK");
+  const [instagramConnection, instagramAccounts, facebookPages] = await Promise.all([
+    wantsInstagram
+      ? prisma.instagramConnection.findUnique({
+          where: { tenantId },
+          select: { encryptedAccessToken: true, status: true },
+        })
+      : Promise.resolve(null),
+    wantsInstagram
+      ? prisma.instagramAccount.findMany({
+          where: { tenantId, status: "ACTIVE" },
+          select: { igUserId: true, username: true, name: true },
+        })
+      : Promise.resolve([]),
+    wantsFacebook
+      ? prisma.facebookPage.findMany({
+          where: { tenantId, status: "ACTIVE" },
+          select: { pageId: true, name: true, encryptedPageToken: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const instagramById = new Map(instagramAccounts.map((account) => [account.igUserId, account]));
+  const facebookById = new Map(facebookPages.map((page) => [page.pageId, page]));
+
+  await Promise.all(
+    rows.map(async (row) => {
+      const platform = row.platform as SocialPlatform;
+      let target: ResolvedTarget;
+
+      if (platform === "INSTAGRAM") {
+        const account = instagramById.get(row.targetId);
+        if (instagramConnection?.status !== "ACTIVE" || !account) {
+          await failRow(
+            row.id,
+            new SocialServiceError(
+              "INSTAGRAM_NOT_CONNECTED",
+              "Instagram is no longer connected — reconnect it and post again",
+              409,
+            ),
+          );
+          return;
+        }
+        target = {
+          platform: "INSTAGRAM",
+          targetId: account.igUserId,
+          targetName: account.username ?? account.name ?? account.igUserId,
+          encryptedToken: instagramConnection.encryptedAccessToken,
+        };
+      } else {
+        const page = facebookById.get(row.targetId);
+        if (!page) {
+          await failRow(
+            row.id,
+            new SocialServiceError(
+              "UNKNOWN_TARGET",
+              "This Facebook Page is no longer connected — reconnect it and post again",
+              400,
+            ),
+          );
+          return;
+        }
+        target = {
+          platform: "FACEBOOK",
+          targetId: page.pageId,
+          targetName: page.name ?? page.pageId,
+          encryptedToken: page.encryptedPageToken,
+        };
+      }
+
+      let mediaUrl: string | null = null;
+      try {
+        if (row.mediaUrl && row.mediaKind) {
+          mediaUrl = resolveMediaUrl(platform, row.mediaKind as SocialMediaKind, row.mediaUrl);
+        }
+      } catch (err) {
+        await failRow(row.id, err);
+        return;
+      }
+
+      await publishRow({ rowId: row.id, target, input, mediaUrl });
+    }),
+  );
+}
+
+/** Publishes a batch already claimed as PUBLISHING by the scheduler. */
+export async function publishScheduledBatch(batchId: string): Promise<void> {
+  if (runningBatches.has(batchId)) return;
+  runningBatches.add(batchId);
+  try {
+    const rows = await prisma.socialPost.findMany({
+      where: { batchId, status: PUBLISHING_STATUS },
+      orderBy: { createdAt: "asc" },
+    });
+    if (rows.length > 0) await publishScheduledRows(rows);
+  } finally {
+    runningBatches.delete(batchId);
+  }
+}
+
+let socialSchedulerTimer: NodeJS.Timeout | null = null;
+let socialTickInFlight = false;
+
+/** Claims due SCHEDULED batches, then publishes each one. Safe across instances. */
+export async function tickScheduledSocialPosts(
+  now: Date = new Date(),
+): Promise<{ batches: number }> {
+  if (socialTickInFlight) return { batches: 0 };
+  socialTickInFlight = true;
+  try {
+    const due = await prisma.socialPost.findMany({
+      where: { status: SCHEDULED_STATUS, scheduledAt: { lte: now } },
+      select: { batchId: true },
+      orderBy: { scheduledAt: "asc" },
+      take: 50,
+    });
+    const batchIds = [...new Set(due.map((row) => row.batchId))].slice(0, TICK_BATCH_LIMIT);
+    let started = 0;
+    for (const batchId of batchIds) {
+      // Atomic claim: only one process flips the batch out of SCHEDULED.
+      const claimed = await prisma.socialPost.updateMany({
+        where: { batchId, status: SCHEDULED_STATUS, scheduledAt: { lte: now } },
+        data: { status: PUBLISHING_STATUS },
+      });
+      if (claimed.count === 0) continue;
+      started += 1;
+      await publishScheduledBatch(batchId);
+    }
+    return { batches: started };
+  } finally {
+    socialTickInFlight = false;
+  }
+}
+
+/** In-process scheduler for the Oracle VM: ticks every 30s and catches up on boot. */
+export function startSocialPostScheduler(intervalMs = 30_000): void {
+  if (socialSchedulerTimer) return;
+  void tickScheduledSocialPosts().catch(() => undefined);
+  socialSchedulerTimer = setInterval(() => {
+    void tickScheduledSocialPosts().catch(() => undefined);
+  }, intervalMs);
 }
 
 export async function listPosts(
