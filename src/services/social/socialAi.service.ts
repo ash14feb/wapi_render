@@ -1,52 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { config } from "../../config/env";
 import { AiServiceError, getAiGenerationConfig } from "../ai/aiSettings.service";
 import { loadActiveKnowledge, loadActiveOffers, loadBusinessName } from "../ai/aiContext.service";
 import { AiProviderError, chatCompletion, isOfficialOpenAi } from "../ai/openaiClient";
+import { generateOpenAiImage } from "../ai/openaiImages.service";
 import { buildSocialPostSystemPrompt } from "../ai/promptBuilder";
 import { recordAiUsage } from "../ai/aiUsage.service";
+import { uploadSocialImage } from "./imagekit.service";
+import { SocialServiceError } from "./social.errors";
 
 const CAPTION_LIMIT = 2200;
-const IMAGE_PROMPT_LIMIT = 280;
-const WARM_BUDGET_MS = 25_000;
-const WARM_INTERVAL_MS = 2_500;
+const IMAGE_MODEL = "gpt-image-2.6-sunburst";
+const IMAGE_SIZE = "1024x1024";
+const IMAGE_QUALITY = "medium";
+const IMAGE_TIMEOUT_BUDGET_MS = 50_000;
 
 export interface SocialAiDraft {
   caption: string;
   hashtags: string[];
-  imageUrl: string;
-  imagePrompt: string;
+  imageUrl: string | null;
+  imagePrompt: string | null;
   imageReady: boolean;
   model: string;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** ImageKit's genimg prompt lives in the URL path, so strip characters that break it. */
-export function sanitizeImagePrompt(prompt: string): string {
-  return prompt
-    .replace(/["'`<>\\]/g, " ")
-    .replace(/[/:?#%,&|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, IMAGE_PROMPT_LIMIT)
-    .trim();
-}
-
-export function buildGeneratedImageUrl(tenantId: string, imagePrompt: string): string {
-  const endpoint = config.imagekit.urlEndpoint;
-  if (!endpoint) {
-    throw new AiServiceError("IMAGEKIT_NOT_CONFIGURED", "Image hosting is not configured", 503);
-  }
-  const prompt = sanitizeImagePrompt(imagePrompt);
-  if (!prompt) {
-    throw new AiServiceError("IMAGE_PROMPT_EMPTY", "The AI did not describe an image — try again", 502);
-  }
-  const folder = config.imagekit.folder.replace(/\/+$/, "");
-  const path = `${folder}/${tenantId}/ai-${randomUUID()}.jpg`;
-  return `${endpoint}/ik-genimg-prompt-${encodeURIComponent(prompt)}${path}`;
 }
 
 export function normalizeHashtags(input: unknown): string[] {
@@ -93,37 +67,22 @@ function parseDraft(content: string): Record<string, unknown> | null {
   }
 }
 
-/**
- * ImageKit renders a genimg URL lazily on first request and may reply with an
- * intermediate HTML page. Warm it here so Meta fetches the finished JPEG later.
- */
-async function warmGeneratedImage(url: string): Promise<boolean> {
-  const deadline = Date.now() + WARM_BUDGET_MS;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      const intermediate = res.headers.get("is-intermediate-response") === "true";
-      const contentType = res.headers.get("content-type") ?? "";
-      await res.arrayBuffer().catch(() => undefined);
-      if (!intermediate && contentType.startsWith("image/")) return true;
-      if (!intermediate && res.status >= 400 && res.status < 500) {
-        throw new AiServiceError(
-          "IMAGE_GENERATION_FAILED",
-          `ImageKit rejected the AI image request (HTTP ${res.status}). Check ImageKit AI access for this account.`,
-          502,
-        );
-      }
-    } catch (err) {
-      if (err instanceof AiServiceError) throw err;
-    }
-    await sleep(WARM_INTERVAL_MS);
-  }
-  return false;
+function imageFailure(err: AiProviderError): AiServiceError {
+  const hint =
+    err.status === 404 || /model|does not exist|not found|permission/i.test(err.message)
+      ? " Add an OpenAI API key with access to gpt-image-2.6-sunburst in AI Agent settings."
+      : "";
+  return new AiServiceError(
+    err.code === "AI_AUTH_FAILED" ? "AI_AUTH_FAILED" : "IMAGE_GENERATION_FAILED",
+    `${err.message}${hint}`,
+    err.status ?? 502,
+  );
 }
 
 export async function generateSocialPostDraft(
   tenantId: string,
   prompt: string,
+  generateImage = false,
 ): Promise<SocialAiDraft> {
   const aiConfig = await getAiGenerationConfig(tenantId);
   if (!aiConfig) {
@@ -145,8 +104,10 @@ export async function generateSocialPostDraft(
     businessName,
     knowledge,
     offers,
+    includeImage: generateImage,
   });
 
+  const startedAt = Date.now();
   let result;
   try {
     result = await chatCompletion({
@@ -181,19 +142,54 @@ export async function generateSocialPostDraft(
     );
   }
   const hashtags = normalizeHashtags(parsed?.hashtags);
-  const imagePrompt =
-    typeof parsed?.image_prompt === "string" && parsed.image_prompt.trim()
-      ? parsed.image_prompt.trim()
-      : `${businessName} social media post`;
-  const imageUrl = buildGeneratedImageUrl(tenantId, imagePrompt);
-  const imageReady = await warmGeneratedImage(imageUrl);
+
+  let imageUrl: string | null = null;
+  let imagePrompt: string | null = null;
+  if (generateImage) {
+    imagePrompt =
+      typeof parsed?.image_prompt === "string" && parsed.image_prompt.trim()
+        ? parsed.image_prompt.trim()
+        : `A photorealistic, on-brand square social media visual for ${businessName}. No text, words, logos, or watermarks.`;
+
+    let image;
+    try {
+      image = await generateOpenAiImage({
+        baseUrl: aiConfig.providerBaseUrl,
+        apiKey: aiConfig.apiKey,
+        model: IMAGE_MODEL,
+        prompt: imagePrompt,
+        size: IMAGE_SIZE,
+        quality: IMAGE_QUALITY,
+        timeoutMs: Math.max(10_000, IMAGE_TIMEOUT_BUDGET_MS - (Date.now() - startedAt)),
+      });
+    } catch (err) {
+      if (err instanceof AiProviderError) throw imageFailure(err);
+      throw err;
+    }
+    recordAiUsage(tenantId, "AI_SOCIAL_IMAGE", image);
+
+    try {
+      const upload = await uploadSocialImage({
+        tenantId,
+        data: image.buffer,
+        mimeType: image.mimeType,
+        fileName: `ai-${randomUUID()}.jpg`,
+      });
+      imageUrl = upload.url;
+    } catch (err) {
+      if (err instanceof SocialServiceError) {
+        throw new AiServiceError(err.code, err.message, err.status);
+      }
+      throw err;
+    }
+  }
 
   return {
     caption: composeCaption(caption, hashtags),
     hashtags,
     imageUrl,
     imagePrompt,
-    imageReady,
+    imageReady: Boolean(imageUrl),
     model: result.model,
   };
 }

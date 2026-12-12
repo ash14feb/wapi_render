@@ -219,8 +219,9 @@ export function buildSocialPostSystemPrompt(params: {
   businessName: string;
   knowledge: KnowledgeLike[];
   offers: OfferLike[];
+  includeImage: boolean;
 }): string {
-  const { config, businessName, knowledge, offers } = params;
+  const { config, businessName, knowledge, offers, includeImage } = params;
   let used = 0;
   const knowledgeText =
     knowledge.length === 0
@@ -243,6 +244,14 @@ export function buildSocialPostSystemPrompt(params: {
   const customPrompt = config.systemPrompt.trim()
     ? `\nBUSINESS-SPECIFIC INSTRUCTIONS:\n${trimTo(config.systemPrompt, 6000)}\n`
     : "";
+
+  const imageRules = includeImage
+    ? `- Image prompt: one English sentence describing a photorealistic, on-brand square visual for the post. No text, words, logos, or watermarks in the image.
+
+Return ONLY a valid JSON object with this exact shape:
+{"caption":"post text","hashtags":["#tag1","#tag2"],"image_prompt":"visual description"}`
+    : `Return ONLY a valid JSON object with this exact shape:
+{"caption":"post text","hashtags":["#tag1","#tag2"]}`;
 
   return `You are a social media copywriter for ${businessName}. You write ONE ready-to-publish post for Instagram and/or Facebook from the user's request.
 ${customPrompt}
@@ -268,11 +277,9 @@ STYLE:
 - ${languageRule}
 - Tone: ${config.tone}.
 - Caption: a strong first line, 2-5 short sentences, a clear call to action, at most 3 relevant emojis, no markdown or headings.
+- Do not put hashtags inside the caption; return them only in the "hashtags" array.
 - Hashtags: 5-10 specific, relevant tags including the business name or campaign, no spaces.
-- Image prompt: one English sentence describing a photorealistic, on-brand square visual for the post. No text, words, logos, or watermarks in the image.
-
-Return ONLY a valid JSON object with this exact shape:
-{"caption":"post text","hashtags":["#tag1","#tag2"],"image_prompt":"visual description"}`;
+${imageRules}`;
 }
 
 export function buildChatMessages(params: {

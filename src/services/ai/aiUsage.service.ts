@@ -7,7 +7,8 @@ export type AiUsageSource =
   | "TEMPLATE_GENERATOR"
   | "AI_TEST"
   | "AI_PLAYGROUND"
-  | "AI_SOCIAL_POST";
+  | "AI_SOCIAL_POST"
+  | "AI_SOCIAL_IMAGE";
 
 export interface AiUsageTotals {
   requests: number;

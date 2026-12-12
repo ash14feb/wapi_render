@@ -96,7 +96,7 @@ export async function generateTemplateHandler(req: Request, res: Response): Prom
   }
 }
 
-/** POST /api/v1/ai/social-post — draft caption, hashtags and a generated image URL. */
+/** POST /api/v1/ai/social-post — draft caption, hashtags and (optionally) an AI-generated image. */
 export async function generateSocialPostHandler(req: Request, res: Response): Promise<void> {
   if (!requireAuth(req)) {
     sendError(res, "UNAUTHORIZED", "Authentication required", 401);
@@ -108,7 +108,10 @@ export async function generateSocialPostHandler(req: Request, res: Response): Pr
     return;
   }
   try {
-    sendSuccess(res, await generateSocialPostDraft(req.auth.tenantId, parsed.data.prompt));
+    sendSuccess(
+      res,
+      await generateSocialPostDraft(req.auth.tenantId, parsed.data.prompt, parsed.data.generateImage),
+    );
   } catch (err) {
     handleError(res, err);
   }

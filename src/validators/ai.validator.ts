@@ -60,6 +60,7 @@ export const aiTestSchema = z.object({
 
 export const aiSocialPostSchema = z.object({
   prompt: z.string().trim().min(3, "Describe the post you want").max(1000),
+  generateImage: z.boolean().optional().default(false),
 });
 
 export const aiPlaygroundSchema = z.object({

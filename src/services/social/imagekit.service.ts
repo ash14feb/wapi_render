@@ -58,6 +58,64 @@ export function buildUploadAuth(tenantId: string): ImageKitUploadAuth {
   };
 }
 
+export interface ImageKitServerUploadResult {
+  url: string;
+  fileId: string | null;
+  size: number | null;
+}
+
+/** Server-side upload used for AI-generated images that must be CDN-hosted for Meta. */
+export async function uploadSocialImage(opts: {
+  tenantId: string;
+  data: Buffer;
+  mimeType: string;
+  fileName: string;
+}): Promise<ImageKitServerUploadResult> {
+  if (!imagekitConfigured()) {
+    throw new SocialServiceError(
+      "IMAGEKIT_NOT_CONFIGURED",
+      "Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT in the API environment",
+      503,
+    );
+  }
+  const folder = `${config.imagekit.folder.replace(/\/+$/, "")}/${opts.tenantId}`;
+  const form = new FormData();
+  form.append("fileName", opts.fileName);
+  form.append("folder", folder);
+  form.append("useUniqueFileName", "false");
+  // ImageKit expects the file part last in the multipart request.
+  form.append("file", new Blob([new Uint8Array(opts.data)], { type: opts.mimeType }), opts.fileName);
+
+  const authorization = Buffer.from(`${config.imagekit.privateKey}:`).toString("base64");
+  let res: Response;
+  try {
+    res = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
+      method: "POST",
+      headers: { Authorization: `Basic ${authorization}` },
+      body: form,
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (err) {
+    throw new SocialServiceError(
+      "IMAGE_UPLOAD_FAILED",
+      err instanceof Error ? `ImageKit upload failed: ${err.message}` : "ImageKit upload failed",
+      502,
+    );
+  }
+
+  const json = (await res.json().catch(() => null)) as
+    | { url?: string; fileId?: string; size?: number; message?: string; error?: { message?: string } }
+    | null;
+  if (!res.ok || !json?.url) {
+    throw new SocialServiceError(
+      "IMAGE_UPLOAD_FAILED",
+      json?.error?.message ?? json?.message ?? `ImageKit upload failed (HTTP ${res.status})`,
+      502,
+    );
+  }
+  return { url: json.url, fileId: json.fileId ?? null, size: json.size ?? null };
+}
+
 /**
  * Only ImageKit-hosted media may be submitted to Meta. Instagram images are
  * forced through ImageKit's JPEG transform because Meta rejects some PNG/WebP.
