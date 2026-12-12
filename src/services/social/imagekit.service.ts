@@ -93,7 +93,7 @@ export async function uploadSocialImage(opts: {
       method: "POST",
       headers: { Authorization: `Basic ${authorization}` },
       body: form,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
   } catch (err) {
     throw new SocialServiceError(
