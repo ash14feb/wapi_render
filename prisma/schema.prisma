@@ -64,6 +64,7 @@ model Tenant {
   mobileDevices      MobileDevice[]
   contactGroups      ContactGroup[]
   contactLabels      ContactLabel[]
+  socialPosts        SocialPost[]
 
   @@map("tenants")
 }
@@ -1137,6 +1138,38 @@ model WebsiteMessage {
   @@index([conversationId, createdAt])
   @@index([tenantId, createdAt])
   @@map("website_messages")
+}
+
+/// Outbound Instagram / Facebook post attempt. One row per target in a batch.
+model SocialPost {
+  id            String    @id @default(cuid())
+  tenantId      String    @map("tenant_id")
+  batchId       String    @map("batch_id")
+  platform      String
+  targetId      String    @map("target_id")
+  targetName    String?   @map("target_name")
+  caption       String?   @db.Text
+  linkUrl       String?   @map("link_url") @db.Text
+  mediaKind     String?   @map("media_kind")
+  mediaUrl      String?   @map("media_url") @db.Text
+  mediaThumbUrl String?   @map("media_thumb_url") @db.Text
+  mediaFileId   String?   @map("media_file_id")
+  status        String    @default("PENDING")
+  containerId   String?   @map("container_id")
+  externalId    String?   @map("external_id")
+  permalinkUrl  String?   @map("permalink_url") @db.Text
+  errorCode     String?   @map("error_code")
+  errorMessage  String?   @map("error_message") @db.Text
+  publishedAt   DateTime? @map("published_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, platform])
+  @@index([batchId])
+  @@map("social_posts")
 }
 
 /// FCM registration token for the UnifyLead mobile app. Tokens are device
