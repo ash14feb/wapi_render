@@ -1057,7 +1057,7 @@ model ApiUsageLog {
 model AiUsageLog {
   id               String   @id @default(cuid())
   tenantId         String   @map("tenant_id")
-  /// AI_REPLY | CONVERSATION_SUMMARY | TEMPLATE_GENERATOR | AI_TEST | AI_PLAYGROUND
+  /// AI_REPLY | CONVERSATION_SUMMARY | TEMPLATE_GENERATOR | AI_TEST | AI_PLAYGROUND | AI_SOCIAL_POST | AI_SOCIAL_IMAGE
   source           String
   model            String?
   promptTokens     Int?     @map("prompt_tokens")
